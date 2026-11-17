@@ -41,7 +41,7 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 
 ## Next steps, in order
 
-1. Ask Alexander before the first push (remote is set, nothing pushed). Ask about `docs/final_project.pdf` (see Open questions). The Colab notebook clones from GitHub, so it needs the push (and a token if the repo is private; the notebook has a commented snippet).
+1. Ask Alexander before the first push (remote is set, nothing pushed). Ask about `docs/final_project.pdf` (see Open questions). The Colab notebook clones from GitHub, so it needs the push (the clone cell reads the GitHub token from Colab Secrets, key `GH_TOKEN`).
 2. Run `notebooks/colab_run.ipynb` on Colab. It has never been run there. Likely trouble spots: the pip install against Colab's torch/NumPy (fallback noted in the install cell), and building kenlm.
 3. Stage 0: `run('tds-s0')`, check val CER near 30% at 40 epochs, look at `curves('tds-s0')`, and record seconds per epoch and units used so the estimates in PLAN.md can be replaced by measurements.
 4. Then the Stage 1 queue (one seed of every model first, then seeds 1 and 2).
@@ -61,3 +61,5 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 ## Rules carried over
 
 New run name for every config change; never resume across configs (train.py enforces it). Never select anything on test. 3 seeds for Stage 1, 1 seed for ablations with the Stage-1 seed spread as the noise floor. Don't edit third_party/. Explain choices to Alexander so he can defend them.
+
+Commits: authored by Alexander only. Do not add Claude co-author or attribution lines to commit messages (his instruction, 2026-11-16).
