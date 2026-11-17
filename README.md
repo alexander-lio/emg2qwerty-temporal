@@ -49,7 +49,7 @@ and put the 18 `.hdf5` files in `data/89335547/`. The train/val/test split
 Run everything from the repo root.
 
 ```bash
-# Model checks, about 1 minute on CPU
+# Model checks, 5-10 minutes on CPU
 python tests/check_encoders.py
 
 # CPU smoke test: 2 training sessions, 2 epochs, full validation and test
