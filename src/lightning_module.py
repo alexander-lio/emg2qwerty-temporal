@@ -37,8 +37,19 @@ same emissions as full-session decoding, because each emission only depends
 on its own 125 input frames. Full-session decoding is also reported, as
 `test_full/CER`, for every encoder that can run it, to show what the
 windowing costs or gains.
+
+Full-session decoding of RNNs. cuDNN's LSTM/GRU rejects a 140k-step
+sequence (CUDNN_STATUS_NOT_SUPPORTED), so the full-session forward of RNN
+encoders runs with cuDNN disabled (PyTorch's native GPU kernels accept any
+length, but are slower). Before running it, the time is estimated from a
+12,500-frame prefix (RNN cost is linear in T); if the estimate exceeds
+`test_full_budget_s`, the full-session pass is skipped. Whatever happens
+(done / skipped / failed, with times) is recorded in `self.test_full_info`,
+which train.py writes to results.json. The windowed pass always runs first
+and its result never depends on the full-session pass.
 """
 
+import time
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
@@ -135,6 +146,11 @@ class EMGModule(pl.LightningModule):
         # Decoder
         self.decoder = instantiate(decoder)
 
+        # Full-session test pass (see module docstring). Set by train.py; not
+        # a hyperparameter, so not saved in checkpoints.
+        self.test_full_budget_s: float | None = 300.0
+        self.test_full_info: dict[str, Any] = {}
+
         # Metrics
         metrics = MetricCollection([CharacterErrorRates()])
         self.metrics = nn.ModuleDict(
@@ -183,6 +199,59 @@ class EMGModule(pl.LightningModule):
             outputs.append(self.forward(inputs[starts[-1] :]))
         return torch.cat(outputs, dim=0)
 
+    def _is_rnn(self) -> bool:
+        return isinstance(self.encoder, (RNNEncoder, CNNRNNEncoder))
+
+    def _forward_full_session(self, inputs: torch.Tensor) -> torch.Tensor:
+        """forward() on a whole session; cuDNN off for RNN encoders, because
+        cuDNN's RNN kernels reject sequences this long."""
+        with torch.backends.cudnn.flags(enabled=not self._is_rnn()):
+            return self.forward(inputs)
+
+    def _sync(self) -> None:
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+
+    def _estimate_full_session_s(self, inputs: torch.Tensor, n: int = 12500) -> float:
+        """Seconds a full-session forward would take, extrapolated linearly
+        from an n-frame prefix (second of two timed runs, after warm-up)."""
+        T = inputs.shape[0]
+        n = min(n, T)
+        for _ in range(2):
+            self._sync()
+            t0 = time.time()
+            self._forward_full_session(inputs[:n])
+            self._sync()
+            dt = time.time() - t0
+        return dt * T / n
+
+    def _test_full_step(self, batch: dict[str, torch.Tensor]) -> None:
+        info = self.test_full_info
+        T = int(batch["inputs"].shape[0])
+        info["frames"] = T
+        if not getattr(self.encoder, "full_session", True):
+            info.update(status="skipped", reason="encoder cannot take a whole session (attention is O(T^2))")
+            return
+        if self._is_rnn():
+            info["cudnn"] = False
+            est = self._estimate_full_session_s(batch["inputs"])
+            info["estimated_forward_s"] = round(est, 1)
+            budget = self.test_full_budget_s
+            if budget is not None and est > budget:
+                info.update(status="skipped",
+                            reason=f"estimated {est:.0f} s for the full-session forward > budget {budget:.0f} s")
+                return
+        self._sync()
+        t0 = time.time()
+        try:
+            self._step("test_full", batch)
+        except RuntimeError as e:  # recorded, not hidden: see results.json
+            info.update(status="failed", error=str(e)[:1000])
+            print(f"test_full failed (windowed result unaffected): {e}", flush=True)
+            return
+        self._sync()
+        info.update(status="done", time_s=round(time.time() - t0, 1))
+
     def _step(
         self, phase: str, batch: dict[str, torch.Tensor], *args, **kwargs
     ) -> torch.Tensor:
@@ -194,7 +263,9 @@ class EMGModule(pl.LightningModule):
 
         if phase == "test":
             emissions = self.forward_windowed(inputs)
-        else:  # train, val, test_full
+        elif phase == "test_full":
+            emissions = self._forward_full_session(inputs)
+        else:  # train, val
             emissions = self.forward(inputs)
 
         T_diff = inputs.shape[0] - emissions.shape[0]
@@ -233,10 +304,14 @@ class EMGModule(pl.LightningModule):
     def validation_step(self, *args, **kwargs) -> torch.Tensor:
         return self._step("val", *args, **kwargs)
 
-    def test_step(self, *args, **kwargs) -> torch.Tensor:
-        loss = self._step("test", *args, **kwargs)
-        if getattr(self.encoder, "full_session", True):
-            self._step("test_full", *args, **kwargs)
+    def test_step(self, batch, *args, **kwargs) -> torch.Tensor:
+        # Windowed pass first: it is the headline number for every model.
+        self._sync()
+        t0 = time.time()
+        loss = self._step("test", batch)
+        self._sync()
+        self.test_windowed_time_s = round(time.time() - t0, 1)
+        self._test_full_step(batch)
         return loss
 
     def on_train_epoch_end(self) -> None:
@@ -247,8 +322,10 @@ class EMGModule(pl.LightningModule):
 
     def on_test_epoch_end(self) -> None:
         self._epoch_end("test")
-        if getattr(self.encoder, "full_session", True):
+        if self.test_full_info.get("status") == "done":
             self._epoch_end("test_full")
+        else:
+            self.metrics["test_full_metrics"].reset()
 
     def configure_optimizers(self) -> dict[str, Any]:
         return utils.instantiate_optimizer_and_scheduler(

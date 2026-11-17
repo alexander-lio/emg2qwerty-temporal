@@ -285,6 +285,9 @@ def main():
     parser.add_argument("--config_path", type=str,
                         default="third_party/emg2qwerty/config/user/single_user.yaml")
     parser.add_argument("--accelerator", type=str, default="auto")
+    parser.add_argument("--test_full_budget_s", type=float, default=300.0,
+                        help="skip the full-session test pass of an RNN if its "
+                             "estimated time exceeds this (windowed test always runs)")
     parser.add_argument("--smoke", action="store_true",
                         help="CPU smoke test: 2 train sessions, 2 epochs "
                              "(1 warmup), batch_size=4")
@@ -453,22 +456,27 @@ def main():
     train_time = time.time() - t0
     print(f"\nTraining time: {train_time:.1f}s ({train_time/60:.1f}min)")
 
-    # Load best checkpoint
+    # Load best checkpoint. ModelCheckpoint keeps only the best one besides
+    # last.ckpt (save_top_k=1); fall back to finding it on disk if the
+    # callback state did not carry the path (e.g. the run folder moved).
     best_path = checkpoint_cb.best_model_path
-    if best_path:
-        print(f"Best checkpoint: {best_path}")
-        module = EMGModule.load_from_checkpoint(best_path)
-    else:
-        print("No checkpoint saved (smoke test?), using last weights")
+    if not best_path or not Path(best_path).exists():
+        cands = [p for p in (output_dir / "checkpoints").glob("*.ckpt") if p.name != "last.ckpt"]
+        assert len(cands) == 1, f"cannot identify the best checkpoint among {cands}"
+        best_path = str(cands[0])
+    print(f"Best checkpoint: {best_path}")
+    module = EMGModule.load_from_checkpoint(best_path)
+    module.test_full_budget_s = args.test_full_budget_s
 
     # Validate and test with the best-val-CER checkpoint
     log("validate best checkpoint")
     val_results = trainer.validate(module, val_loader)
-    log("test (windowed" + (" + full session" if getattr(module.encoder, "full_session", True) else "") + ")")
+    log("test: windowed, then full session if feasible")
     t0 = time.time()
     test_results = trainer.test(module, test_loader)
     test_time = time.time() - t0
-    log(f"test done in {test_time:.0f} s")
+    log(f"test done in {test_time:.0f} s (windowed pass {module.test_windowed_time_s} s); "
+        f"full session: {module.test_full_info}")
 
     # Save results
     results = {
@@ -480,6 +488,8 @@ def main():
         "train_time_s_this_process": train_time,
         "resumed": resume_from is not None,
         "test_decode_time_s": test_time,
+        "test_windowed_time_s": module.test_windowed_time_s,
+        "test_full": module.test_full_info,
         "best_checkpoint": best_path,
         "val_metrics": val_results[0] if val_results else {},
         "test_metrics": test_results[0] if test_results else {},
@@ -489,7 +499,8 @@ def main():
     print(f"\nResults saved to {output_dir / 'results.json'}")
     print(f"Val CER: {results['val_metrics'].get('val/CER', 'N/A')}")
     print(f"Test CER (windowed, headline): {results['test_metrics'].get('test/CER', 'N/A')}")
-    print(f"Test CER (full session): {results['test_metrics'].get('test_full/CER', 'N/A')}")
+    print(f"Test CER (full session): {results['test_metrics'].get('test_full/CER', 'N/A')} "
+          f"[{module.test_full_info.get('status')}]")
 
 
 if __name__ == "__main__":

@@ -4,12 +4,13 @@
 
 Measured on Colab L4: `tds-e80-s0` (TDS, 80 epochs, including validation every epoch and the final test) took 40.6 min, i.e. about 0.51 min per epoch, 0.68 h per 80-epoch run. This is about half the time first assumed (40 min for 40 epochs).
 
-Still assumed, not measured: an L4 costs about 1.7 units/h (check against the unit balance in Colab), and the other encoders are slower than TDS by the factors guessed before (RNNs 1.5x, hybrid 1.25x, Transformer 1.125x). Replace these with real minutes after the first seed of each model.
+Measured 2026-11-17: `bilstm-e80-s0` trained 80 epochs in 34.9 min (24.5 s/epoch of training; validation and test not included, so not directly comparable with the 40.6 min TDS total). That is about the same cost as TDS, not 1.5x, so the RNN estimates below were too pessimistic and Stage 1 will cost less than budgeted. Still assumed: an L4 costs about 1.7 units/h (check against the unit balance in Colab), and the hybrid/Transformer speeds. Replace these with real minutes after the first seed of each model.
 
 | Model (80 epochs)   | Time on L4          | Units per run |
 |---------------------|---------------------|---------------|
 | TDS                 | 40.6 min (measured) | 1.15          |
-| BiLSTM/BiGRU/LSTM   | ~61 min (estimate)  | ~1.7          |
+| BiLSTM              | 34.9 min (measured, 24.5 s/epoch; training only, the test pass crashed) | ~1.0 |
+| BiGRU/LSTM          | ~35-45 min (estimate from BiLSTM) | ~1.0-1.3 |
 | CNN+BiLSTM          | ~51 min (estimate)  | ~1.45         |
 | Transformer         | ~46 min (estimate)  | ~1.3          |
 

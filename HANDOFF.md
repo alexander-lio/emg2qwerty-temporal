@@ -54,9 +54,16 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 - `bilstm-s0` is not part of Stage 1; the queue uses `bilstm-e80-s0`. Names without `-e<epochs>` are now only accepted for folders that already exist, with epochs read from their config.json.
 - kenlm: removed from requirements.txt. The install cell writes a stub `kenlm` module if the real one is missing (the course decoder imports kenlm at module level; only LM beam search uses it). Verified locally that the course greedy decoder imports and works with the stub.
 
+## bilstm-e80-s0 and the full-session test pass (2026-11-17)
+
+- `bilstm-e80-s0` trained fine: best val CER 17.59 at epoch 73, 34.9 min, 24.5 s/epoch. Then the test pass crashed in the full-session forward: `cuDNN error: CUDNN_STATUS_NOT_SUPPORTED` from `self.rnn(inputs)`. cuDNN's LSTM rejects the 140,757-step sequence. The windowed pass had already run (it runs first in `test_step`), but its CER was lost because the exception ended the test epoch before metrics were logged. No results.json was written.
+- Fix (`src/lightning_module.py`): the full-session forward of RNN encoders (BiLSTM, BiGRU, uniLSTM, CNN+BiLSTM) runs with `torch.backends.cudnn.flags(enabled=False)`. Before it runs, its time is estimated from a 12,500-frame prefix; if the estimate exceeds `--test_full_budget_s` (default 300 s) the pass is skipped. A RuntimeError in the full-session pass is caught and recorded. Every outcome goes into `results.json` under `test_full` (`status` done / skipped / failed, `estimated_forward_s`, `time_s`, `reason` or `error`); `test_full/CER` exists only when the status is done. The windowed `test/CER` is the headline for every model and is never affected.
+- Not yet verified on GPU: the cuDNN error cannot be reproduced on the Mac, and the native-kernel GPU time is unknown. On CPU the full-session BiLSTM forward was estimated at ~6 s and the whole full-session pass (forward + CTC loss + greedy decode) took 14-17 s. If the L4 estimate comes out above 300 s, the pass is skipped and results.json says so: then report full-session CER for TDS only and state why.
+- Rerun after a crash: tested locally by deleting results.json from a finished smoke run. The rerun resumes from `last.ckpt` at the final epoch, trains nothing (0 s), then validates and tests. So `run('bilstm-e80-s0')` in Colab now just finishes the test pass. If the best checkpoint path in the callback state is missing, train.py falls back to the single non-`last` checkpoint in the folder.
+
 ## Next steps, in order
 
-1. Alexander runs the Stage 1 queue cell in `notebooks/colab_run.ipynb` (one seed of each model first, then seeds 1 and 2). After the first seed of each model: record minutes per run, replace the estimates in PLAN.md, and compare `test/CER` with `test_full/CER` for the RNNs.
+1. In Colab, `run('bilstm-e80-s0')` to finish its test pass (no retraining), check `test_full` in its results.json, then continue the Stage 1 queue cell in `notebooks/colab_run.ipynb` (one seed of each model first, then seeds 1 and 2). After the first seed of each model: record minutes per run, replace the estimates in PLAN.md, and compare `test/CER` with `test_full/CER` for the RNNs.
 2. Fill in the full-session test CER of `tds-s0` in PLAN.md from its results.json.
 3. Not built yet: `runs.csv` generator, `scripts/make_tables.py`, `scripts/make_figures.py`, bootstrap/paired test CIs, saving test predictions for the error analysis, Stage 2 code (channel mask, decimation), report.
 
