@@ -1,0 +1,258 @@
+"""Generic CTC LightningModule that accepts any temporal encoder.
+
+The architecture is:
+  SpectrogramNorm -> MultiBandRotationInvariantMLP -> Flatten
+  -> [temporal encoder] -> Linear -> LogSoftmax -> CTC loss
+
+The temporal encoder is swappable: TDS (baseline), RNN, CNN+RNN, Transformer.
+
+Emission timing (same for every encoder)
+----------------------------------------
+The baseline TDS encoder uses unpadded convolutions: 4 blocks with kernel 32
+remove 4 * 31 = 124 frames, so T input frames give T - 124 emissions, and
+emission j is computed from input frames j .. j+124 (its residual connection
+is right-aligned, i.e. the emission is stamped at the newest frame it sees).
+A training window is 900 ms of left context + 4 s labelled core + 100 ms of
+right context = 622 frames, which gives 498 emissions that line up with the
+labelled core (shifted by the ~100 ms of lookahead).
+
+RNNs and Transformers keep the sequence length, so without care they would
+also emit over the 900 ms of left context, where keystrokes are visible in
+the EMG but are NOT in the labels. To give every model the same task, we
+drop the first CONTEXT_FRAMES = 124 emissions of any encoder that has not
+already consumed them. Every model is then "T frames in, T - 124 emissions
+out", with emission j stamped at input frame j + 124, exactly like TDS.
+
+Test decoding (same for every encoder)
+--------------------------------------
+The test set is one whole session (~140k frames). The baseline feeds it to
+the model in one piece. A Transformer cannot do that (attention is O(T^2)),
+and RNNs would run on sequences ~225x longer than any they were trained on.
+So the headline test score of every model, `test/CER`, uses sliding-window
+decoding (forward_windowed): the session is cut into the same 622-frame
+windows used in training/validation (124 context + 498 emitting frames,
+stride 498), each window is decoded on its own, and the emissions are
+concatenated before greedy CTC decoding. For TDS this gives exactly the
+same emissions as full-session decoding, because each emission only depends
+on its own 125 input frames. Full-session decoding is also reported, as
+`test_full/CER`, for every encoder that can run it, to show what the
+windowing costs or gains.
+"""
+
+from collections.abc import Sequence
+from typing import Any, ClassVar
+
+import numpy as np
+import pytorch_lightning as pl
+import torch
+from hydra.utils import instantiate
+from omegaconf import DictConfig
+from torch import nn
+from torchmetrics import MetricCollection
+
+from emg2qwerty import utils
+from emg2qwerty.charset import charset
+from emg2qwerty.data import LabelData
+from emg2qwerty.metrics import CharacterErrorRates
+from emg2qwerty.modules import (
+    MultiBandRotationInvariantMLP,
+    SpectrogramNorm,
+    TDSConvEncoder,
+)
+
+from src.temporal_encoders import RNNEncoder, CNNRNNEncoder, TransformerEncoder
+
+
+class EMGModule(pl.LightningModule):
+    """Generic CTC module for sEMG keystroke decoding."""
+
+    NUM_BANDS: ClassVar[int] = 2
+    ELECTRODE_CHANNELS: ClassVar[int] = 16
+    # Frames consumed by the baseline TDS encoder: 4 blocks * (kernel 32 - 1).
+    CONTEXT_FRAMES: ClassVar[int] = 124
+    # Emitting frames per window = frames of a training window (622) - 124.
+    WINDOW_EMIT_FRAMES: ClassVar[int] = 498
+
+    def __init__(
+        self,
+        in_features: int,
+        mlp_features: Sequence[int],
+        encoder_type: str,
+        encoder_kwargs: dict,
+        optimizer: DictConfig,
+        lr_scheduler: DictConfig,
+        decoder: DictConfig,
+    ) -> None:
+        super().__init__()
+        self.save_hyperparameters()
+
+        num_features = self.NUM_BANDS * mlp_features[-1]
+
+        # Shared front end
+        self.spec_norm = SpectrogramNorm(
+            channels=self.NUM_BANDS * self.ELECTRODE_CHANNELS
+        )
+        self.mlp = MultiBandRotationInvariantMLP(
+            in_features=in_features,
+            mlp_features=list(mlp_features),
+            num_bands=self.NUM_BANDS,
+        )
+        self.flatten = nn.Flatten(start_dim=2)
+
+        # Temporal encoder
+        if encoder_type == "tds":
+            self.encoder = TDSConvEncoder(
+                num_features=num_features, **encoder_kwargs
+            )
+            encoder_out = num_features
+        elif encoder_type == "rnn":
+            self.encoder = RNNEncoder(
+                num_features=num_features, **encoder_kwargs
+            )
+            encoder_out = self.encoder.output_size
+        elif encoder_type == "cnn_rnn":
+            self.encoder = CNNRNNEncoder(
+                num_features=num_features, **encoder_kwargs
+            )
+            encoder_out = self.encoder.output_size
+        elif encoder_type == "transformer":
+            self.encoder = TransformerEncoder(
+                num_features=num_features, **encoder_kwargs
+            )
+            encoder_out = self.encoder.output_size
+        else:
+            raise ValueError(f"Unknown encoder_type: {encoder_type}")
+
+        # CTC head
+        self.head = nn.Sequential(
+            nn.Linear(encoder_out, charset().num_classes),
+            nn.LogSoftmax(dim=-1),
+        )
+
+        # Loss
+        self.ctc_loss = nn.CTCLoss(blank=charset().null_class)
+
+        # Decoder
+        self.decoder = instantiate(decoder)
+
+        # Metrics
+        metrics = MetricCollection([CharacterErrorRates()])
+        self.metrics = nn.ModuleDict(
+            {
+                f"{phase}_metrics": metrics.clone(prefix=f"{phase}/")
+                for phase in ["train", "val", "test", "test_full"]
+            }
+        )
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        x = self.spec_norm(inputs)
+        x = self.mlp(x)
+        x = self.flatten(x)
+        T_in = x.shape[0]
+        x = self.encoder(x)
+        # Drop leading emissions so every encoder returns T_in - CONTEXT_FRAMES
+        # frames (see module docstring). TDS and the Transformer already do.
+        trim = self.CONTEXT_FRAMES - (T_in - x.shape[0])
+        assert trim >= 0, "encoder consumed more frames than CONTEXT_FRAMES"
+        if trim > 0:
+            x = x[trim:]
+        x = self.head(x)
+        return x
+
+    def forward_windowed(self, inputs: torch.Tensor, batch_size: int = 64) -> torch.Tensor:
+        """Sliding-window decoding of one long sequence, inputs (T, 1, ...).
+
+        Window k covers input frames [k*498, k*498 + 622) and yields the 498
+        emissions stamped at frames [k*498 + 124, k*498 + 622). Returns
+        T - 124 emissions, the same as forward(). Windows are stacked along
+        the batch dimension only for speed; they do not interact (BatchNorm
+        is in eval mode, everything else is per-sequence).
+        """
+        assert inputs.shape[1] == 1, "windowed decoding expects batch size 1"
+        ctx, emit = self.CONTEXT_FRAMES, self.WINDOW_EMIT_FRAMES
+        T = inputs.shape[0]
+        starts = list(range(0, T - ctx, emit))
+        full = [s for s in starts if s + ctx + emit <= T]
+        outputs = []
+        for i in range(0, len(full), batch_size):
+            group = full[i : i + batch_size]
+            x = torch.cat([inputs[s : s + ctx + emit] for s in group], dim=1)
+            y = self.forward(x)  # (498, len(group), classes)
+            outputs.append(y.transpose(0, 1).reshape(-1, 1, y.shape[-1]))
+        if len(full) < len(starts):  # shorter last window
+            outputs.append(self.forward(inputs[starts[-1] :]))
+        return torch.cat(outputs, dim=0)
+
+    def _step(
+        self, phase: str, batch: dict[str, torch.Tensor], *args, **kwargs
+    ) -> torch.Tensor:
+        inputs = batch["inputs"]
+        targets = batch["targets"]
+        input_lengths = batch["input_lengths"]
+        target_lengths = batch["target_lengths"]
+        N = len(input_lengths)
+
+        if phase == "test":
+            emissions = self.forward_windowed(inputs)
+        else:  # train, val, test_full
+            emissions = self.forward(inputs)
+
+        T_diff = inputs.shape[0] - emissions.shape[0]
+        emission_lengths = input_lengths - T_diff
+
+        loss = self.ctc_loss(
+            log_probs=emissions,
+            targets=targets.transpose(0, 1),
+            input_lengths=emission_lengths,
+            target_lengths=target_lengths,
+        )
+
+        predictions = self.decoder.decode_batch(
+            emissions=emissions.detach().cpu().numpy(),
+            emission_lengths=emission_lengths.detach().cpu().numpy(),
+        )
+
+        metrics = self.metrics[f"{phase}_metrics"]
+        targets_np = targets.detach().cpu().numpy()
+        target_lengths_np = target_lengths.detach().cpu().numpy()
+        for i in range(N):
+            target = LabelData.from_labels(targets_np[: target_lengths_np[i], i])
+            metrics.update(prediction=predictions[i], target=target)
+
+        self.log(f"{phase}/loss", loss, batch_size=N, sync_dist=True)
+        return loss
+
+    def _epoch_end(self, phase: str) -> None:
+        metrics = self.metrics[f"{phase}_metrics"]
+        self.log_dict(metrics.compute(), sync_dist=True)
+        metrics.reset()
+
+    def training_step(self, *args, **kwargs) -> torch.Tensor:
+        return self._step("train", *args, **kwargs)
+
+    def validation_step(self, *args, **kwargs) -> torch.Tensor:
+        return self._step("val", *args, **kwargs)
+
+    def test_step(self, *args, **kwargs) -> torch.Tensor:
+        loss = self._step("test", *args, **kwargs)
+        if getattr(self.encoder, "full_session", True):
+            self._step("test_full", *args, **kwargs)
+        return loss
+
+    def on_train_epoch_end(self) -> None:
+        self._epoch_end("train")
+
+    def on_validation_epoch_end(self) -> None:
+        self._epoch_end("val")
+
+    def on_test_epoch_end(self) -> None:
+        self._epoch_end("test")
+        if getattr(self.encoder, "full_session", True):
+            self._epoch_end("test_full")
+
+    def configure_optimizers(self) -> dict[str, Any]:
+        return utils.instantiate_optimizer_and_scheduler(
+            self.parameters(),
+            optimizer_config=self.hparams.optimizer,
+            lr_scheduler_config=self.hparams.lr_scheduler,
+        )

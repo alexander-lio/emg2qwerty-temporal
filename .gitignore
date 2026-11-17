@@ -1,0 +1,11 @@
+data/
+.venv/
+__pycache__/
+*.pyc
+logs/
+*.egg-info/
+.eggs/
+*.ckpt
+runs.csv
+.DS_Store
+third_party/
