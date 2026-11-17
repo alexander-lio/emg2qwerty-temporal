@@ -56,8 +56,8 @@ python tests/check_encoders.py
 python scripts/train.py --smoke --encoder bilstm
 
 # Full run (GPU)
-python scripts/train.py --encoder bilstm --seed 0 --max_epochs 40 \
-    --data_root data/89335547 --output_dir logs/bilstm-s0
+python scripts/train.py --encoder bilstm --seed 0 --max_epochs 80 \
+    --data_root data/89335547 --output_dir logs/bilstm-e80-s0
 ```
 
 `--encoder` is one of `tds`, `bilstm`, `bigru`, `unilstm`, `cnn_rnn`,

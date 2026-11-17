@@ -1,6 +1,6 @@
 # HANDOFF (read this first)
 
-State as of 2026-11-16, 7:00 PM PT. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
+State as of 2026-11-17. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
 
 ## Layout (verified)
 
@@ -39,13 +39,18 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 5. **PLAN.md now matches the code** (it listed unilstm h=384, hybrid h=256, Transformer with conv subsampling; code has h=512, h=192, no subsampling) and has exact parameter counts.
 6. **train.py**: auto-resume from `<output_dir>/checkpoints/last.ckpt` only if `config.json` matches; skips finished runs; records git commit per (re)start; CSV logs in `csv/version_N/` (one per restart); logs `epoch_time_s` and test decode time; `np.Inf` shim for NumPy 2 on Colab.
 
+## Stage 0 results (Colab L4, 2026-11-17)
+
+- `tds-s0` (40 epochs): best val CER 23.11, test 23.77.
+- `tds-e80-s0` (80 epochs): best val CER 18.92 at epoch 78, test 20.55 windowed = 20.55 full session, 40.6 min, train loss 0.21 vs val loss 0.85.
+- Decision by Alexander: all Stage 1 runs use 80 epochs; `tds-e80-s0` is TDS seed 0. Run names are `<encoder>-e80-s<seed>`. Details and caveats for the report are in PLAN.md ("Stage 0 result").
+- The lr panel in `curves()` was empty because of a plotting bug (lr rows have no epoch); fixed, and `curves()` now checks the logged lr against the schedule formula.
+
 ## Next steps, in order
 
-1. Ask Alexander before the first push (remote is set, nothing pushed). Ask about `docs/final_project.pdf` (see Open questions). The Colab notebook clones from GitHub, so it needs the push (the clone cell reads the GitHub token from Colab Secrets, key `GH_TOKEN`).
-2. Run `notebooks/colab_run.ipynb` on Colab. It has never been run there. Likely trouble spots: the pip install against Colab's torch/NumPy (fallback noted in the install cell), and building kenlm.
-3. Stage 0: `run('tds-s0')`, check val CER near 30% at 40 epochs, look at `curves('tds-s0')`, and record seconds per epoch and units used so the estimates in PLAN.md can be replaced by measurements.
-4. Then the Stage 1 queue (one seed of every model first, then seeds 1 and 2).
-5. Not built yet: `runs.csv` generator, `scripts/make_tables.py`, `scripts/make_figures.py`, bootstrap/paired test CIs, saving test predictions for the error analysis, Stage 2 code (channel mask, decimation), report.
+1. Alexander runs the Stage 1 queue cell in `notebooks/colab_run.ipynb` (one seed of each model first, then seeds 1 and 2). After the first seed of each model: record minutes per run, replace the estimates in PLAN.md, and compare `test/CER` with `test_full/CER` for the RNNs.
+2. Fill in the full-session test CER of `tds-s0` in PLAN.md from its results.json.
+3. Not built yet: `runs.csv` generator, `scripts/make_tables.py`, `scripts/make_figures.py`, bootstrap/paired test CIs, saving test predictions for the error analysis, Stage 2 code (channel mask, decimation), report.
 
 ## Open questions / issues
 
@@ -54,7 +59,7 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 - **Metric naming.** The course `CharacterErrorRates` calls a character that is in the prediction but not in the target a "deletion" (`DER`), and the reverse an "insertion" (`IER`): the opposite of ASR convention (checked: `Levenshtein.editops('abc','ab')` gives `delete`). CER is unaffected. Swap or relabel in the error analysis and say so in the report.
 - **Padding inside batches.** Windows at the end of a session are shorter and get zero-padded by the collate function. The BiLSTM backward pass and the Transformer attention see that padding (no mask). It affects very few windows; mention or fix if it shows up.
 - **Transformer at lr 1e-3** with the shared schedule may train badly. The comparison rule is "same optimiser and schedule for all"; if it diverges, say so and treat a tuned-lr Transformer as a separate, clearly labelled run.
-- **Compute estimates in PLAN.md are still guesses.** CPU smoke timings (TDS 28 s/epoch, BiLSTM 45, uniLSTM 57, Transformer 29; TDS full-session+windowed test decode 431 s vs 13-42 s for the others) say nothing reliable about GPU. Measure on Colab.
+- **Compute estimates.** Only TDS is measured (40.6 min for 80 epochs on L4). The other models' times and the L4 units/h are still guesses; measure from the first seed of each.
 - **Sampling-rate confound and channel-ablation details**: written into PLAN.md, to carry into the report.
 - Run scripts from the repo root (train.py sets sys.path itself).
 

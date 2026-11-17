@@ -2,15 +2,34 @@
 
 ## Compute assumptions
 
-GPU: Colab L4 (~1.7 units/h, ~1.5x faster than T4 for this workload)
-Baseline (TDS, 40 epochs): ~40 min on L4 = 0.67h = 1.1 units
-RNN models (40 epochs): ~60 min on L4 = 1.0h = 1.7 units
-Hybrid CNN+RNN: ~50 min = 0.83h = 1.4 units
-Transformer: ~45 min = 0.75h = 1.3 units
-Sampling-rate runs (less data per sample): ~35 min = 0.58h = 1.0 units
+Measured on Colab L4: `tds-e80-s0` (TDS, 80 epochs, including validation every epoch and the final test) took 40.6 min, i.e. about 0.51 min per epoch, 0.68 h per 80-epoch run. This is about half the time first assumed (40 min for 40 epochs).
 
-All runs: 40 epochs, Adam lr=1e-3, LinearWarmupCosineAnnealing (warmup=10, max=40),
-greedy CTC decoding. Checkpoint selected by best val/CER.
+Still assumed, not measured: an L4 costs about 1.7 units/h (check against the unit balance in Colab), and the other encoders are slower than TDS by the factors guessed before (RNNs 1.5x, hybrid 1.25x, Transformer 1.125x). Replace these with real minutes after the first seed of each model.
+
+| Model (80 epochs)   | Time on L4          | Units per run |
+|---------------------|---------------------|---------------|
+| TDS                 | 40.6 min (measured) | 1.15          |
+| BiLSTM/BiGRU/LSTM   | ~61 min (estimate)  | ~1.7          |
+| CNN+BiLSTM          | ~51 min (estimate)  | ~1.45         |
+| Transformer         | ~46 min (estimate)  | ~1.3          |
+
+All Stage 1 runs: 80 epochs, Adam lr=1e-3, LinearWarmupCosineAnnealing (warmup=10, max=80),
+greedy CTC decoding. Checkpoint selected by best val/CER. Run names are
+`<encoder>-e80-s<seed>`.
+
+## Stage 0 result: 40 vs 80 epochs (TDS, seed 0) -- for the report
+
+| Run         | Epochs | Best val CER (epoch) | Test CER windowed | Test CER full session |
+|-------------|--------|----------------------|-------------------|-----------------------|
+| tds-s0      | 40     | 23.11                | 23.77             | (fill in from results.json) |
+| tds-e80-s0  | 80     | 18.92 (epoch 78)     | 20.55             | 20.55                 |
+
+- 80 epochs is better by 4.2 points of val CER and 3.2 points of test CER. The epoch budget was chosen on validation CER; test was not used for the choice. Decision (Alexander, 2026-11-17): all Stage 1 runs use 80 epochs.
+- What this does and does not show: one seed per budget, so the size of the gain has no error bar yet; the Stage 1 seed spread of TDS at 80 epochs will say how large 4 points is against seed noise. The two runs also differ in schedule, not only in length: the cosine decay is stretched over 80 epochs (warmup stays 10), so the model spends about twice as many epochs at each learning rate.
+- The best epoch is 78 of 80, so validation CER was still improving at the end of the schedule; 80 epochs is a budget choice, not a converged model. Say so in the limitations.
+- Generalisation gap at 80 epochs: train loss 0.21 vs val loss 0.85 (CTC loss; training loss is measured with augmentation on, validation without, on a session held out from training). The best val CER comes at epoch 78, so the gap has not yet turned into worse validation error; check the val loss curve in `curves('tds-e80-s0')` for where val loss bottoms out before describing this as overfitting or not.
+- The 40-epoch baseline reached 23.1% val CER; the handout quotes about 30% for the course baseline at 40 epochs. Before quoting the 30% figure as a comparison, check how the course notebook's run differs from ours (seed, batch size, schedule).
+- Windowed and full-session test decoding give the same CER for TDS (20.55 = 20.55), as predicted from its fixed 125-frame receptive field.
 
 ## Run table
 
@@ -22,14 +41,14 @@ Parameter counts are exact (`python tests/check_encoders.py`) and include the sh
 
 | Run name           | Temporal encoder                               | Params    | Past context          | Future context        | Seeds | Est. units |
 |--------------------|------------------------------------------------|-----------|-----------------------|-----------------------|-------|------------|
-| tds-s{0,1,2}      | TDS 4 blocks, 24 ch, k=32 (baseline)           | 5,293,315 | 124 frames (992 ms)   | none                  | 3     | 3.3        |
-| bilstm-s{0,1,2}   | BiLSTM 2-layer h=256                           | 4,135,331 | whole input           | whole input           | 3     | 5.1        |
-| bigru-s{0,1,2}    | BiGRU 2-layer h=256                            | 3,215,779 | whole input           | whole input           | 3     | 5.1        |
-| unilstm-s{0,1,2}  | LSTM (unidirectional) 2-layer h=512            | 5,183,907 | whole input           | none                  | 3     | 5.1        |
-| cnn-rnn-s{0,1,2}  | 2 TDS blocks k=16 + BiLSTM 1-layer h=192       | 4,309,075 | whole input           | whole input           | 3     | 4.2        |
-| xfmr-s{0,1,2}     | Linear 768->256 + Transformer 4-layer d=256, 4 heads, FFN 1024, sinusoidal positions | 3,788,195 | whole input | whole input | 3 | 3.9 |
+| tds-e80-s{0,1,2}  | TDS 4 blocks, 24 ch, k=32 (baseline)           | 5,293,315 | 124 frames (992 ms)   | none                  | 3     | 3.45 (1 done) |
+| bilstm-e80-s{0,1,2} | BiLSTM 2-layer h=256                           | 4,135,331 | whole input           | whole input           | 3     | ~5.1       |
+| bigru-e80-s{0,1,2} | BiGRU 2-layer h=256                            | 3,215,779 | whole input           | whole input           | 3     | ~5.1       |
+| unilstm-e80-s{0,1,2} | LSTM (unidirectional) 2-layer h=512            | 5,183,907 | whole input           | none                  | 3     | ~5.1       |
+| cnn-rnn-e80-s{0,1,2} | 2 TDS blocks k=16 + BiLSTM 1-layer h=192       | 4,309,075 | whole input           | whole input           | 3     | ~4.35      |
+| xfmr-e80-s{0,1,2} | Linear 768->256 + Transformer 4-layer d=256, 4 heads, FFN 1024, sinusoidal positions | 3,788,195 | whole input | whole input | 3 | ~3.9 |
 
-Stage 1 subtotal: 18 runs, ~26.7 units
+Stage 1 subtotal: 18 runs at 80 epochs, ~27.0 units (1.15 already spent on tds-e80-s0)
 
 Changes from the first version of this table: the parameter counts were rough estimates (TDS was listed as ~1.5M; it is 5.3M, most of it in the 768x768 fully connected blocks). The unidirectional LSTM uses h=512 and the hybrid h=192 so that all models fall between 3.2M and 5.3M parameters. The Transformer has no conv subsampling: it would halve the emission rate for one model only, which adds a second variable.
 
@@ -80,15 +99,15 @@ Details:
 
 | Run name       | Config                                      | Est. units |
 |----------------|---------------------------------------------|------------|
-| ch-left-only   | Zero all right-band channels                | 1.7        |
-| ch-right-only  | Zero all left-band channels                 | 1.7        |
-| ch-8-even      | Keep ch [0,2,4,6,8,10,12,14], zero rest     | 1.7        |
-| ch-8-adj       | Keep ch [0,1,2,3,4,5,6,7], zero rest        | 1.7        |
-| ch-4-even      | Keep ch [0,4,8,12], zero rest               | 1.7        |
-| ch-4-adj       | Keep ch [0,1,2,3], zero rest                | 1.7        |
-| ch-2-even      | Keep ch [0,8], zero rest                    | 1.7        |
+| ch-left-only   | Zero all right-band channels                | 1.15-1.7  |
+| ch-right-only  | Zero all left-band channels                 | 1.15-1.7  |
+| ch-8-even      | Keep ch [0,2,4,6,8,10,12,14], zero rest     | 1.15-1.7  |
+| ch-8-adj       | Keep ch [0,1,2,3,4,5,6,7], zero rest        | 1.15-1.7  |
+| ch-4-even      | Keep ch [0,4,8,12], zero rest               | 1.15-1.7  |
+| ch-4-adj       | Keep ch [0,1,2,3], zero rest                | 1.15-1.7  |
+| ch-2-even      | Keep ch [0,8], zero rest                    | 1.15-1.7  |
 
-Stage 2c subtotal: 7 runs, ~11.9 units (if best model is RNN; 7.7 if TDS)
+Stage 2c subtotal: 7 runs at 80 epochs, ~11.9 units if the best model is an RNN, ~8.1 if TDS
 
 Analysis: break CER down by left-hand vs right-hand characters for
 left-only/right-only runs. Build a QWERTY layout map assigning each
@@ -112,11 +131,11 @@ needs scaling or a note.
 | Run name | Rate   | n_fft | hop | Nyquist | Est. units |
 |----------|--------|-------|-----|---------|------------|
 | sr-2000  | 2000Hz | 64    | 16  | 1000Hz  | (baseline) |
-| sr-1000  | 1000Hz | 32    | 8   | 500Hz   | 1.0        |
-| sr-500   | 500Hz  | 16    | 4   | 250Hz   | 1.0        |
-| sr-250   | 250Hz  | 8     | 2   | 125Hz   | 1.0        |
+| sr-1000  | 1000Hz | 32    | 8   | 500Hz   | 1.15-1.7  |
+| sr-500   | 500Hz  | 16    | 4   | 250Hz   | 1.15-1.7  |
+| sr-250   | 250Hz  | 8     | 2   | 125Hz   | 1.15-1.7  |
 
-Stage 2e subtotal: 3 runs, ~3.0 units
+Stage 2e subtotal: 3 runs at 80 epochs, ~3.5 units if TDS, ~5.1 if an RNN (no speed-up assumed from the lower sampling rate until measured)
 
 ### Error analysis (no training, free)
 
@@ -129,19 +148,21 @@ For best model and TDS baseline, on test set:
 
 ## Budget summary
 
-| Stage                        | Runs | Units (est.) |
-|------------------------------|------|--------------|
-| Stage 1: Architectures       | 18   | 26.7         |
-| Stage 2c: Channel ablation   | 7    | 11.9         |
-| Stage 2e: Sampling rate      | 3    | 3.0          |
-| Overhead (session start, data copy, etc.) | -- | ~5.0 |
-| **Planned total**            | **28** | **~47**    |
-| Reserve for reruns/debugging |      | ~53          |
-| **Budget cap**               |      | **100**      |
+Updated 2026-11-17 from the measured TDS timing. Ablation rows use the more expensive case (best model is an RNN).
 
-Fits comfortably within 80 planned units. Reserve covers reruns, any
-epoch-count adjustments decided after Stage 1, and optionally one
-"no augmentation" run if spare units remain.
+| Item                                        | Runs | Units (est.) |
+|---------------------------------------------|------|--------------|
+| Spent: tds-s0 (40 ep, ~20 min, estimated)   | 1    | ~0.6         |
+| Spent: tds-e80-s0 (40.6 min, measured)      | 1    | 1.15         |
+| Stage 1 remaining: 17 runs at 80 epochs     | 17   | ~25.9        |
+| Stage 2c: Channel ablation                  | 7    | ~11.9        |
+| Stage 2e: Sampling rate                     | 3    | ~5.1         |
+| Overhead (session start, data copy, idle)   | --   | ~5.0         |
+| **Planned total**                           | **29** | **~50**    |
+| Reserve for reruns/debugging                |      | ~50          |
+| **Budget cap**                              |      | **100**      |
+
+Doubling the epochs did not raise the planned total much because the measured time per epoch is about half the first estimate. The largest uncertainty is the speed of the RNNs and the real units/h of the L4; if the RNNs turn out 2x slower than estimated, Stage 1 grows by about 15 units and still fits.
 
 ## Timeline
 
@@ -155,8 +176,9 @@ epoch-count adjustments decided after Stage 1, and optionally one
 
 ## LR schedule note
 
-The warmup + cosine schedule is parametrized by max_epochs. All runs use
-max_epochs=40 so the schedule is identical across models. If we later decide
-to run longer, it must be a fresh run with a different max_epochs, not an
-extension. The comparison is always at equal epoch budget with matched LR
-schedules.
+The warmup + cosine schedule is parametrized by max_epochs (warmup 10 epochs,
+cosine decay to 1e-6 at max_epochs). All Stage 1 runs use max_epochs=80 so
+the schedule is identical across models. A different epoch budget is always
+a fresh run with its own name (tds-s0 is the 40-epoch run), never an
+extension of an existing one. The comparison is always at equal epoch budget
+with matched LR schedules.
