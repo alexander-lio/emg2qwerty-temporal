@@ -12,5 +12,7 @@ unidecode
 h5py
 pyyaml
 scipy
-# imported by emg2qwerty/decoder.py (only used for LM beam search)
-kenlm @ https://github.com/kpu/kenlm/archive/master.zip
+# kenlm is not listed: emg2qwerty/decoder.py imports it, but only the LM
+# beam-search decoder uses it and this project decodes greedily. Either
+#   pip install https://github.com/kpu/kenlm/archive/master.zip
+# or let the Colab install cell write a stub module (see the notebook).

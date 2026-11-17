@@ -18,6 +18,7 @@ already exists the run is finished and the script exits without doing anything.
 """
 
 import argparse
+import faulthandler
 import json
 import subprocess
 import sys
@@ -127,6 +128,36 @@ ENCODER_CONFIGS = {
         },
     },
 }
+
+
+# A segfault or fatal signal in C code (CUDA, cuDNN, h5py) prints a Python
+# traceback instead of the process vanishing silently.
+faulthandler.enable()
+
+
+def log(msg: str) -> None:
+    """Timestamped line, flushed at once so it reaches a pipe/log file."""
+    print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+class EpochSummary(pl.Callback):
+    """One plain line per epoch. Used instead of the progress bar when stdout
+    is not a terminal (Colab's run() pipes it into train.log), where a
+    progress bar turns into one enormous line per epoch."""
+
+    def on_train_epoch_start(self, trainer, pl_module):
+        # lr used during this epoch (the epoch-level scheduler steps before
+        # on_train_epoch_end, so reading it there gives the next epoch's lr)
+        self._lr = trainer.optimizers[0].param_groups[0]["lr"]
+
+    def on_train_epoch_end(self, trainer, pl_module):
+        m = {k: float(v) for k, v in trainer.callback_metrics.items()}
+        lr = self._lr
+        fmt = lambda k: f"{m[k]:.4g}" if k in m else "n/a"
+        log(f"epoch {trainer.current_epoch + 1}/{trainer.max_epochs}  "
+            f"train/loss {fmt('train/loss')}  val/loss {fmt('val/loss')}  "
+            f"val/CER {fmt('val/CER')}  lr {lr:.3g}  "
+            f"epoch_time_s {fmt('epoch_time_s')}")
 
 
 class EpochTimer(pl.Callback):
@@ -395,12 +426,15 @@ def main():
     lr_monitor = pl.callbacks.LearningRateMonitor()
 
     # Trainer
+    interactive = sys.stdout.isatty()
     trainer = pl.Trainer(
         accelerator=args.accelerator,
         devices=1,
         max_epochs=args.max_epochs,
         default_root_dir=str(output_dir),
-        callbacks=[checkpoint_cb, lr_monitor, EpochTimer()],
+        callbacks=[checkpoint_cb, lr_monitor, EpochTimer()]
+        + ([] if interactive else [EpochSummary()]),
+        enable_progress_bar=interactive,
         # One csv/version_N per (re)start: CSVLogger would otherwise overwrite
         # the metrics of the earlier part of a resumed run.
         logger=CSVLogger(save_dir=str(output_dir), name="csv", version=len(commits) - 1),
@@ -408,6 +442,7 @@ def main():
     )
 
     # Train
+    log(f"fit start: {args.encoder}, {args.max_epochs} epochs, output {output_dir}")
     t0 = time.time()
     trainer.fit(
         module, train_loader, val_loader,
@@ -427,10 +462,13 @@ def main():
         print("No checkpoint saved (smoke test?), using last weights")
 
     # Validate and test with the best-val-CER checkpoint
+    log("validate best checkpoint")
     val_results = trainer.validate(module, val_loader)
+    log("test (windowed" + (" + full session" if getattr(module.encoder, "full_session", True) else "") + ")")
     t0 = time.time()
     test_results = trainer.test(module, test_loader)
     test_time = time.time() - t0
+    log(f"test done in {test_time:.0f} s")
 
     # Save results
     results = {

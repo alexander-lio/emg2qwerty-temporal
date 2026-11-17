@@ -37,7 +37,14 @@ git -C third_party/emg2qwerty checkout 376923bcb4892d8cddae0ca7cd3d472ae11d93aa
 python -m venv .venv && source .venv/bin/activate
 pip install torch torchaudio
 pip install -r requirements.txt
+pip install https://github.com/kpu/kenlm/archive/master.zip   # see below
 ```
+
+kenlm: the course decoder imports it at module level, but only its LM
+beam-search decoder uses it, and this project decodes greedily. If kenlm
+does not build, any module named `kenlm` that imports cleanly will do; the
+Colab install cell writes such a stub (it raises if a language model is
+ever requested).
 
 Data: download subject #89335547 from the course Box link (in the handout)
 and put the 18 `.hdf5` files in `data/89335547/`. The train/val/test split

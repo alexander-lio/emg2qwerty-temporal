@@ -46,6 +46,14 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 - Decision by Alexander: all Stage 1 runs use 80 epochs; `tds-e80-s0` is TDS seed 0. Run names are `<encoder>-e80-s<seed>`. Details and caveats for the report are in PLAN.md ("Stage 0 result").
 - The lr panel in `curves()` was empty because of a plotting bug (lr rows have no epoch); fixed, and `curves()` now checks the logged lr against the schedule formula.
 
+## Crash of bilstm-s0 (2026-11-17)
+
+- `bilstm-s0` (old naming, started before the 80-epoch rename, so most likely a 40-epoch config; check its config.json) died after about 2 h with no visible error, because the old `run()` used `subprocess.run` and Colab does not show a child process's output.
+- Fixed: `run()` now streams output into the cell and appends it to `<run>/train.log` on Drive, with `===== start` / `===== end <exit code>` lines (exit -9 = killed, usually out of RAM; no end line = the runtime died). `train.py` prints one timestamped line per epoch and before validate/test when not attached to a terminal, and enables faulthandler (segfaults print a traceback).
+- Cause of the crash is still unknown. The last cell of the notebook shows how far it got (`load_metrics('bilstm-s0')`). **2 h is a warning sign for the budget**: TDS takes 0.51 min/epoch; if BiLSTM is near 3 min/epoch, 80 epochs is ~4 h (~7 units) per run and Stage 1 needs re-planning.
+- `bilstm-s0` is not part of Stage 1; the queue uses `bilstm-e80-s0`. Names without `-e<epochs>` are now only accepted for folders that already exist, with epochs read from their config.json.
+- kenlm: removed from requirements.txt. The install cell writes a stub `kenlm` module if the real one is missing (the course decoder imports kenlm at module level; only LM beam search uses it). Verified locally that the course greedy decoder imports and works with the stub.
+
 ## Next steps, in order
 
 1. Alexander runs the Stage 1 queue cell in `notebooks/colab_run.ipynb` (one seed of each model first, then seeds 1 and 2). After the first seed of each model: record minutes per run, replace the estimates in PLAN.md, and compare `test/CER` with `test_full/CER` for the RNNs.
