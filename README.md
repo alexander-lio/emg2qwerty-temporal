@@ -15,7 +15,10 @@ CNN+BiLSTM hybrid, Transformer. `PLAN.md` has the experiment table.
 ```
 src/temporal_encoders.py   RNN, CNN+RNN and Transformer encoders
 src/lightning_module.py    EMGModule: shared front end + any encoder + CTC head
+src/transforms.py          anti-aliased downsampling for the sampling-rate experiment
 scripts/train.py           train, then validate and test with the best-val-CER checkpoint
+scripts/analyze.py         error analysis of finished runs (tables and figures in report/)
+scripts/profile_step.py    time data loading vs GPU compute vs decoding per training step
 tests/check_encoders.py    parameter counts, emission timing, causality, windowed decoding
 notebooks/colab_run.ipynb  Colab runner (setup, resumable runs, run queue)
 PLAN.md                    experiment plan and compute budget
@@ -65,6 +68,16 @@ python scripts/train.py --smoke --encoder bilstm
 # Full run (GPU)
 python scripts/train.py --encoder bilstm --seed 0 --max_epochs 80 \
     --data_root data/89335547 --output_dir logs/bilstm-e80-s0
+
+# Same at 500 Hz EMG instead of 2 kHz (sampling-rate experiment)
+python scripts/train.py --encoder bilstm --seed 0 --max_epochs 80 --sample_rate_hz 500 \
+    --data_root data/89335547 --output_dir logs/bilstm-sr500-e80-s0
+
+# Validation + test only, from the best checkpoint of an existing run (no training)
+python scripts/train.py --encoder bilstm --retest --output_dir logs/bilstm-e80-s0
+
+# Error analysis over all runs in a folder
+python scripts/analyze.py --runs_dir logs --data_root data/89335547 --out report
 ```
 
 `--encoder` is one of `tds`, `bilstm`, `bigru`, `unilstm`, `cnn_rnn`,
@@ -78,6 +91,8 @@ Each run directory holds:
 - `csv/version_N/metrics.csv`: loss, CER, learning rate and seconds per epoch
   (one `version_N` per start; N > 0 means the run was resumed)
 - `results.json`: validation and test metrics of the best-val-CER checkpoint
+- `test_predictions.npz`: target text, predicted text and per-frame argmax
+  for windowed and full-session test decoding (input to `scripts/analyze.py`)
 
 A run resumes from `last.ckpt` if its directory already exists, but only if
 `config.json` matches the requested configuration. A changed configuration

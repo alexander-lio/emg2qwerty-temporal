@@ -1,6 +1,6 @@
 # HANDOFF (read this first)
 
-State as of 2026-11-19. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
+State as of 2026-11-20. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
 
 ## Layout (verified)
 
@@ -9,14 +9,17 @@ final_project/
   claude_code_prompt.md      full brief for the project (read it)
   final_project.pdf          handout (also in docs/, which is NOT committed, see Open questions)
   .venv/                     local Python env: ../.venv/bin/python (outside the repo on purpose; no pandas/matplotlib in it)
-  emg2qwerty-temporal/       MY REPO = the submission. Work only in here. Remote: github.com/alexander-lio/emg2qwerty-temporal (nothing pushed yet)
+  emg2qwerty-temporal/       MY REPO = the submission. Work only in here. Remote: github.com/alexander-lio/emg2qwerty-temporal (ask before every push)
     data/89335547/           18 .hdf5 sessions, 4.5 GB (gitignored)
     third_party/emg2qwerty/  course repo, Calvin-Pang/emg2qwerty @ 376923bcb4892d8cddae0ca7cd3d472ae11d93aa (gitignored, DO NOT EDIT)
     src/temporal_encoders.py RNNEncoder, CNNRNNEncoder, PositionalEncoding, TransformerEncoder
     src/lightning_module.py  EMGModule (shared front end + any temporal encoder + CTC; emission trim; windowed test decoding)
-    scripts/train.py         --encoder {tds,bilstm,bigru,unilstm,cnn_rnn,transformer} --seed --max_epochs --warmup_epochs --data_root --output_dir --accelerator --smoke
+    src/transforms.py        Downsample + front_end(rate): sampling-rate experiment (Stage 2)
+    scripts/train.py         --encoder {tds,bilstm,bigru,unilstm,cnn_rnn,transformer} --seed --max_epochs --warmup_epochs --lr --sample_rate_hz --retest --data_root --output_dir --accelerator --smoke
+    scripts/analyze.py       error analysis from test_predictions.npz -> report/ (tables, figures, analysis.md)
+    scripts/profile_step.py  data loading vs GPU compute vs decode per training step
     tests/check_encoders.py  exact param counts, output lengths, measured past/future context, windowed-decoding checks
-    notebooks/colab_run.ipynb  Colab runner (NOT yet run on Colab)
+    notebooks/colab_run.ipynb  Colab runner
     README.md, requirements.txt, PLAN.md
     logs/                    smoke-test outputs (gitignored)
 ```
@@ -70,21 +73,31 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 - Plan (PLAN.md "T4 plan"): retest the 6 seed-0 runs for predictions; seeds 1-2 only for TDS, BiLSTM, UniLSTM (seed 1 of all three first); one tuned Transformer `xfmr-lr3e-4-e80-s0` (peak lr 3e-4, one change, chosen on val against the 1e-3 run); then Stage 2 with three runs. About 23.5 of 25 hours.
 - Windowed vs full-session gap for the RNNs is now an analysis item in PLAN.md (two competing mechanisms and how to test them from the saved predictions).
 
+## Stage 1 done; retest fix, Stage 2 code, analysis script (2026-11-20)
+
+- Stage 1 results (Alexander's numbers, table with mean ± sd in PLAN.md "Stage 1 results, all seeds"): test windowed TDS 21.14 ± 0.62, BiLSTM 19.84 ± 0.94, UniLSTM 22.64 ± 0.47 (3 seeds each); BiGRU 19.65, CNN+BiLSTM 20.14, Transformer 25.49 (2 seeds). BiLSTM beats UniLSTM by 2.5-3.4 points on every seed. BiLSTM full session 21.18 / 29.63 / 16.90: seed 1 collapses on the full session.
+- `xfmr-lr3e-4-e80-s0`: val 62.43, test 64.02, blank until about epoch 26. The lr hypothesis is rejected; the Transformer row stays at lr 1e-3 (val rule). Written up in PLAN.md.
+- **--retest fixed.** It used to go through `trainer.fit` from last.ckpt and relied on Lightning seeing the run as complete; it also needed results.json and the exact config. Now `--retest` never builds a fit loop: it finds the best-val checkpoint (file name from the ModelCheckpoint state stored in last.ckpt, looked up in the run's own checkpoints/ folder; fallback: the only non-last checkpoint), loads it with `EMGModule.load_from_checkpoint`, and runs `trainer.validate` + `trainer.test` on a Trainer with no logger and no checkpointing. It works on runs without results.json (crashed in test), keeps the old results.json as results.prev.json and keeps its training fields, takes the sampling rate from the run's config.json, and exits cleanly with "nothing to do (skipped)" if there is no best checkpoint or no folder.
+- **summary() 'peak lr' showed 0.0**: `.round(2)` rounded 0.001 to 0.0. Now the column is text (`1e-03` -> `0.001`, `0.0003`); new column 'EMG Hz'.
+- **Notebook**: the seed-0 retest cell is replaced by one that lists every run with checkpoints but no test_predictions.npz and retests them. New Stage 2 queue cell and an analysis cell (section 4).
+- **Stage 2 = sampling rate, TDS and BiLSTM, seed 0** (Alexander's choice). `--sample_rate_hz {1000,500,250}`, run names `<enc>-sr<Hz>-e80-s0`. Anti-aliased decimation with `scipy.signal.resample_poly` after windowing/rotation/jitter, before the spectrogram; n_fft/hop scaled so frames stay at 125 Hz (622 per window at every rate, checked); SpecAugment frequency mask scaled with the number of bins. Confounds (smaller MLP input 528 -> 272/144/80, fewer parameters, coarser freq masking, 5 x factor ms filter lookahead) are in PLAN.md "Stage 2e".
+- **scripts/analyze.py**: S/D/I (deletion = missed target character; the course metric swaps the names), top confusions + QWERTY-neighbour rate vs chance, left vs right hand, paired bootstrap over the 153 test utterances (BiLSTM vs TDS, BiLSTM vs UniLSTM; utterance-only and seeds+utterances intervals), windowed vs full-session gap with a paired bootstrap, error rate by position in the decoding window and by minute into the session. Needs numpy, Levenshtein, PyYAML and the course package; matplotlib optional (figures). Tested on synthetic runs with planted patterns (all recovered). Not yet run on real predictions.
+- **CPU smoke tests (2026-11-20, `logs/_smoke/srtest.log`)**: TDS at 250 Hz (4,949,251 params, 344,064 fewer than at 2 kHz, all in the MLP's first layer; train loss 121 -> 3.4) and BiLSTM at 1000 Hz (3,938,723 params; 105 -> 3.3) run end to end, including the full-session test. Every rate gives 622 frames per training window. Retest checks: retest of the 1000 Hz run without `--sample_rate_hz` takes 1000 from config.json, last.ckpt untouched, training time kept; folder without checkpoints and missing folder -> "nothing to do (skipped)", exit 0; old-style 2 kHz run (no sample_rate key) retests fine; run with a best checkpoint but no results.json retests and writes it. `tests/check_encoders.py` not rerun (encoders unchanged).
+
 ## Next steps, in order
 
-1. In Colab: rerun the clone and run-helper cells, run the profiler cell once (paste its output to Claude), then the seed-0 retest cell, then the T4 RUN_QUEUE cell.
-2. Before the tuned Transformer runs: look at `curves('xfmr-e80-s0')` (see PLAN.md: was train loss flat during the blank plateau?).
-3. Build while the queue runs: Stage 2 sampling-rate code (decimation + n_fft/hop per rate, plus a matched SpecAugment frequency mask or a note), the analysis scripts (runs.csv, mean +- std tables, paired bootstrap, windowed vs full-session analysis from test_predictions.npz), then the report.
-4. Decision for Alexander: Stage 2 direction with three runs (recommended: sampling rate; channel ablation only if time is freed).
+1. After the push: in Colab rerun the clone and run-helper cells, then the "runs without test predictions" cell (every analysed run needs test_predictions.npz), then the Stage 2 queue (about 14 T4 hours for six runs).
+2. Run the analysis cell (section 4) once predictions exist for the Stage 1 runs; copy the output folder into `report/` and commit it. Check the 'recomputed' column of the runs table equals the logged test CER.
+3. Copy the missing val CERs (UniLSTM s1-s2, BiGRU/CNN+BiLSTM/Transformer s1) from `summary()` into PLAN.md's Stage 1 table.
+4. Then the report.
 
 ## Open questions / issues
 
 - **Channel-mask order (needs Alexander's OK).** The earlier note said to mask before RandomBandRotation. PLAN.md now recommends AFTER, with the reasoning: the channel index is the hardware electrode, so a missing electrode stays at the same index however the band sits. Not implemented yet.
 - **docs/final_project.pdf is left out of the commit.** It is the course handout (with the Box data link); if the GitHub repo is public it probably should not be redistributed. Add it with `git add docs` if Alexander wants it in.
-- **Metric naming.** The course `CharacterErrorRates` calls a character that is in the prediction but not in the target a "deletion" (`DER`), and the reverse an "insertion" (`IER`): the opposite of ASR convention (checked: `Levenshtein.editops('abc','ab')` gives `delete`). CER is unaffected. Swap or relabel in the error analysis and say so in the report.
+- **Metric naming.** The course `CharacterErrorRates` calls a character that is in the prediction but not in the target a "deletion" (`DER`), and the reverse an "insertion" (`IER`): the opposite of ASR convention (checked: `Levenshtein.editops('abc','ab')` gives `delete`). CER is unaffected. `scripts/analyze.py` uses the ASR convention (its own editops(target, pred)); the logged IER/DER in results.json keep the course naming. Say so in the report. (So the "IER ~57" of xfmr-lr3e-4 is in fact ~57% deletions: missed characters.)
 - **Padding inside batches.** Windows at the end of a session are shorter and get zero-padded by the collate function. The BiLSTM backward pass and the Transformer attention see that padding (no mask). It affects very few windows; mention or fix if it shows up.
-- **Transformer at lr 1e-3** with the shared schedule may train badly. The comparison rule is "same optimiser and schedule for all"; if it diverges, say so and treat a tuned-lr Transformer as a separate, clearly labelled run.
-- **Compute estimates.** Only TDS is measured (40.6 min for 80 epochs on L4). The other models' times and the L4 units/h are still guesses; measure from the first seed of each.
+- **Transformer**: lr 3e-4 was tried and rejected on val (PLAN.md). The 1e-3 row is the reported one.
 - **Sampling-rate confound and channel-ablation details**: written into PLAN.md, to carry into the report.
 - Run scripts from the repo root (train.py sets sys.path itself).
 

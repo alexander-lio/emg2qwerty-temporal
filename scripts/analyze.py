@@ -1,0 +1,592 @@
+"""Error analysis of finished runs, from their test_predictions.npz.
+
+Run from the repo root (Colab: after the runs, with the data on local disk):
+
+    python scripts/analyze.py --runs_dir /content/drive/MyDrive/emg2qwerty_runs \
+        --data_root /content/data/89335547 --out report
+
+Reads every run folder under --runs_dir that has test_predictions.npz,
+results.json and config.json. A run's group is its folder name without the
+seed suffix ("bilstm-e80-s1" -> "bilstm-e80"); seeds of a group are pooled
+or averaged as stated per table. Only the test session is used, and only for
+reporting: nothing here selects a model or a setting.
+
+Writes to --out:
+  tables/*.csv and tables/*.md   one table per analysis (below)
+  figures/*.png                  if matplotlib is installed
+  analysis.md                    all tables in one file, with short notes
+
+Analyses
+  1. runs / groups      val, windowed and full-session test CER per run, and
+                        mean +- sd over seeds per group, with the S/D/I split.
+  2. sdi                substitution / deletion / insertion rates per group.
+                        Computed here with Levenshtein.editops(target, pred):
+                        a deletion is a target character the model missed, an
+                        insertion is an extra predicted character. (The course
+                        metric calls editops(pred, target), which swaps the
+                        names: its "IER" counts deletions and "DER" insertions.
+                        CER is the same either way.)
+  3. confusions         top substitution pairs (target -> predicted) per
+                        group, and the share of substitutions between
+                        physically adjacent QWERTY keys, against the share
+                        expected if the wrong key were picked at random.
+  4. hands              error rate of target characters typed with the left
+                        vs the right hand (standard touch-typing assignment;
+                        space, shift and keys off the main block are kept
+                        apart). Insertions are counted by the hand of the
+                        inserted key.
+  5. bootstrap          paired bootstrap of the CER difference between two
+                        groups over test utterances (prompts). Two variants:
+                        "utterances" resamples utterances with errors averaged
+                        over each group's seeds; "seeds+utterances" also
+                        resamples seeds within each group, so training-seed
+                        noise is in the interval too.
+  6. gap                windowed vs full-session decoding: gap per run, its
+                        paired bootstrap per group, error rate by position
+                        inside the 498-frame decoding window (full-session
+                        decoding has no windows, so it is the control), and
+                        error rate by minute into the session (drift / length
+                        extrapolation).
+
+Error positions. Every target character gets an emission index from its
+key-press time (emission e is stamped at input frame e + 124, frame f covers
+2 kHz samples [16f, 16f + 64)). Substitutions and deletions are placed at
+their target character, insertions at the frame where the model emitted the
+extra character (from the saved per-frame argmax). Error rate of a bin =
+errors in the bin / target characters in the bin.
+"""
+
+import argparse
+import csv
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "third_party" / "emg2qwerty"))
+
+import Levenshtein  # noqa: E402
+
+CONTEXT_FRAMES = 124      # EMGModule.CONTEXT_FRAMES
+WINDOW_EMIT_FRAMES = 498  # EMGModule.WINDOW_EMIT_FRAMES
+HOP, N_FFT, RATE = 16, 64, 2000  # 2 kHz front end; frames are 125 Hz at every sampling rate
+FRAME_S = HOP / RATE
+
+# --------------------------------------------------------------------------
+# Keyboard: positions (for adjacency) and hands
+# --------------------------------------------------------------------------
+
+ROWS = ["`1234567890-=", "qwertyuiop[]\\", "asdfghjkl;'", "zxcvbnm,./"]
+ROW_X0 = [0.0, 1.5, 1.75, 2.25]  # x of the first key of each row, in key widths (ANSI stagger)
+SHIFTED = dict(zip('~!@#$%^&*()_+{}|:"<>?', "`1234567890-=[]\\;',./"))
+LEFT_KEYS = set("`12345qwertasdfgzxcvb")
+KEY_POS = {k: (ROW_X0[r] + c, float(r)) for r, row in enumerate(ROWS) for c, k in enumerate(row)}
+
+
+def base_key(ch: str) -> str:
+    """Physical key of a character: 'A' -> 'a', '!' -> '1'."""
+    ch = SHIFTED.get(ch, ch)
+    return ch.lower() if ch.isalpha() else ch
+
+
+def hand(ch: str) -> str:
+    k = base_key(ch)
+    if k == " ":
+        return "space"
+    if k in ("⌫", "⏎"):
+        return "right"  # right pinky in touch typing
+    if k in KEY_POS:
+        return "left" if k in LEFT_KEYS else "right"
+    return "other"  # shift key and anything off the main block
+
+
+def adjacent(a: str, b: str) -> bool:
+    """Neighbouring keys: centres at most 1.3 key widths apart (same row: 1.0;
+    adjacent rows with the stagger: 1.03-1.25)."""
+    pa, pb = KEY_POS.get(base_key(a)), KEY_POS.get(base_key(b))
+    if pa is None or pb is None or base_key(a) == base_key(b):
+        return False
+    return float(np.hypot(pa[0] - pb[0], pa[1] - pb[1])) <= 1.3
+
+
+def n_neighbours(k: str) -> int:
+    return sum(adjacent(k, other) for other in KEY_POS)
+
+
+# --------------------------------------------------------------------------
+# Test session ground truth: character times and utterances
+# --------------------------------------------------------------------------
+
+
+def load_test_session(data_root: Path, config_path: Path):
+    """Target text of the test session, the emission index of every target
+    character, and its utterance (prompt) index."""
+    import yaml
+    from emg2qwerty.data import EMGSessionData
+
+    cfg = yaml.safe_load(open(config_path))
+    (entry,) = cfg["dataset"]["test"]
+    session = EMGSessionData(data_root / f"{entry['session']}.hdf5")
+    ts = session.timestamps
+    label = session.ground_truth(ts[0], ts[-1])
+    n_emissions = (len(ts) - N_FFT) // HOP + 1 - CONTEXT_FRAMES
+
+    sample = np.searchsorted(ts, label.timestamps)
+    frame = np.ceil((sample - (N_FFT - 1)) / HOP).astype(int)  # first frame whose newest sample is at/after the key press
+    emission = np.clip(frame - CONTEXT_FRAMES, 0, n_emissions - 1)
+
+    prompts = [p for p in session.prompts if p.get("payload_type") == "text_prompt"]
+    starts = np.array([p["start"] for p in prompts])
+    utt = np.clip(np.searchsorted(starts, label.timestamps, side="right") - 1, 0, None)
+    _, utt = np.unique(utt, return_inverse=True)  # consecutive ids, empty prompts dropped
+    return {"text": label.text, "emission": emission, "utterance": utt,
+            "n_emissions": n_emissions, "n_prompts": len(prompts)}
+
+
+# --------------------------------------------------------------------------
+# Per-run error bookkeeping
+# --------------------------------------------------------------------------
+
+
+def greedy_frames(frame_argmax: np.ndarray, blank: int):
+    """CTC greedy decode of a per-frame argmax: labels and the frame of each."""
+    a = frame_argmax.astype(int)
+    prev = np.concatenate([[blank], a[:-1]])
+    keep = (a != blank) & (a != prev)
+    return a[keep], np.flatnonzero(keep)
+
+
+def phase_errors(target: str, pred: str, pred_frames: np.ndarray):
+    """Per target character: substituted / deleted flags and insertions
+    attributed to it; plus the frames of insertions and the substitution
+    pairs. editops(target, pred): 'delete' = target char missed,
+    'insert' = extra predicted char, 'replace' = substitution."""
+    n = len(target)
+    sub = np.zeros(n, int)
+    dele = np.zeros(n, int)
+    ins = np.zeros(n, int)
+    ins_frames, ins_chars, pairs = [], [], []
+    for op, i, j in Levenshtein.editops(target, pred):
+        if op == "replace":
+            sub[i] = 1
+            pairs.append((target[i], pred[j]))
+        elif op == "delete":
+            dele[i] = 1
+        else:  # insert pred[j] before target[i]
+            ins[min(i, n - 1)] += 1
+            ins_frames.append(pred_frames[j])
+            ins_chars.append(pred[j])
+    return {"sub": sub, "del": dele, "ins": ins, "ins_frames": np.array(ins_frames, int),
+            "ins_chars": ins_chars, "pairs": pairs}
+
+
+def load_runs(runs_dir: Path, gt: dict, blank: int, labels_to_str):
+    runs = []
+    for d in sorted(p for p in runs_dir.iterdir() if p.is_dir()):
+        files = [d / "test_predictions.npz", d / "results.json", d / "config.json"]
+        if not all(f.exists() for f in files):
+            continue
+        npz = np.load(files[0])
+        res, cfg = json.load(open(files[1])), json.load(open(files[2]))
+        if cfg.get("smoke"):
+            continue
+        m = re.fullmatch(r"(.+)-s(\d+)", d.name)
+        run = {"name": d.name, "group": m.group(1) if m else d.name,
+               "seed": cfg.get("seed"), "encoder": cfg.get("encoder"),
+               "val_cer": res.get("val_metrics", {}).get("val/CER"),
+               "test_cer": res.get("test_metrics", {}).get("test/CER"),
+               "full_cer": res.get("test_metrics", {}).get("test_full/CER"),
+               "full_status": res.get("test_full", {}).get("status"), "phases": {}}
+        for phase in ("test", "test_full"):
+            if f"{phase}__target_text" not in npz.files:
+                continue
+            target = str(npz[f"{phase}__target_text"])
+            pred = str(npz[f"{phase}__pred_text"])
+            assert target == gt["text"], f"{d.name}: saved target text differs from the test session"
+            labels, frames = greedy_frames(npz[f"{phase}__frame_argmax"], blank)
+            assert labels_to_str(labels) == pred, f"{d.name}/{phase}: frame argmax does not decode to pred_text"
+            run["phases"][phase] = phase_errors(target, pred, frames)
+        if "test" in run["phases"]:
+            runs.append(run)
+        else:
+            print(f"skipping {d.name}: no windowed test predictions")
+    return runs
+
+
+# --------------------------------------------------------------------------
+# Tables
+# --------------------------------------------------------------------------
+
+
+def rates(e: dict, n: int) -> dict:
+    S, D, I = int(e["sub"].sum()), int(e["del"].sum()), int(e["ins"].sum())
+    return {"CER": 100 * (S + D + I) / n, "sub": 100 * S / n, "del": 100 * D / n, "ins": 100 * I / n}
+
+
+def fmt(x, nd=2):
+    if x is None or (isinstance(x, float) and np.isnan(x)):
+        return ""
+    return f"{x:.{nd}f}" if isinstance(x, (float, np.floating)) else str(x)
+
+
+def mean_sd(xs):
+    xs = [x for x in xs if x is not None]
+    if not xs:
+        return ""
+    if len(xs) == 1:
+        return f"{xs[0]:.2f}"
+    return f"{np.mean(xs):.2f} ± {np.std(xs, ddof=1):.2f}"
+
+
+class Report:
+    def __init__(self, out: Path):
+        self.out = out
+        (out / "tables").mkdir(parents=True, exist_ok=True)
+        (out / "figures").mkdir(parents=True, exist_ok=True)
+        self.sections = []
+
+    def table(self, name: str, title: str, header: list, rows: list, note: str = ""):
+        rows = [[fmt(v) for v in r] for r in rows]
+        with open(self.out / "tables" / f"{name}.csv", "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(header)
+            w.writerows(rows)
+        md = [f"| {' | '.join(header)} |", f"|{'|'.join('---' for _ in header)}|"]
+        md += [f"| {' | '.join(r)} |" for r in rows]
+        text = f"## {title}\n\n" + (f"{note}\n\n" if note else "") + "\n".join(md) + "\n"
+        (self.out / "tables" / f"{name}.md").write_text(text)
+        self.sections.append(text)
+        print("\n" + text)
+
+    def figure(self, text: str):
+        self.sections.append(text)
+
+    def write(self, preamble: str):
+        (self.out / "analysis.md").write_text(preamble + "\n\n" + "\n\n".join(self.sections))
+
+
+def table_runs(rep, runs, n):
+    rows = []
+    for r in runs:
+        w = rates(r["phases"]["test"], n)
+        gap = r["full_cer"] - r["test_cer"] if r["full_cer"] is not None and r["test_cer"] is not None else None
+        rows.append([r["name"], r["seed"], r["val_cer"], r["test_cer"], w["CER"], r["full_cer"], gap,
+                     r["full_status"], w["sub"], w["del"], w["ins"]])
+    rep.table("runs", "Runs", ["run", "seed", "val CER", "test CER (windowed)", "recomputed",
+                               "test CER (full)", "full - windowed", "full session", "sub", "del", "ins"], rows,
+              "Rates in % of target characters, windowed decoding. 'recomputed' is the CER from the saved "
+              "predictions and must equal the logged test CER.")
+    for r in rows:
+        if r[3] is not None and abs(r[3] - r[4]) > 0.01:
+            print(f"WARNING: {r[0]}: logged test CER {r[3]} != recomputed {r[4]:.2f}")
+
+
+def table_groups(rep, groups, n):
+    rows = []
+    for g, rs in groups.items():
+        sdi = [rates(r["phases"]["test"], n) for r in rs]
+        rows.append([g, len(rs), mean_sd([r["val_cer"] for r in rs]), mean_sd([r["test_cer"] for r in rs]),
+                     mean_sd([r["full_cer"] for r in rs if r["full_status"] == "done"]),
+                     mean_sd([s["sub"] for s in sdi]), mean_sd([s["del"] for s in sdi]),
+                     mean_sd([s["ins"] for s in sdi])])
+    rep.table("groups", "Groups (mean ± sd over seeds)",
+              ["group", "seeds", "val CER", "test CER (windowed)", "test CER (full)", "sub", "del", "ins"], rows,
+              "Substitution / deletion / insertion rates in % of target characters (windowed decoding). "
+              "Deletion = target character missed; insertion = extra predicted character. sd uses ddof=1.")
+
+
+def table_confusions(rep, groups, top=15):
+    keyboard_keys = list(KEY_POS)
+    summary, rows = [], []
+    for g, rs in groups.items():
+        pairs = Counter(p for r in rs for p in r["phases"]["test"]["pairs"])
+        total = sum(pairs.values())
+        on_kb = [(a, b) for (a, b), c in pairs.items() for _ in range(c)
+                 if base_key(a) in KEY_POS and base_key(b) in KEY_POS and base_key(a) != base_key(b)]
+        adj = np.mean([adjacent(a, b) for a, b in on_kb]) if on_kb else np.nan
+        chance = np.mean([n_neighbours(base_key(a)) / (len(keyboard_keys) - 1) for a, _ in on_kb]) if on_kb else np.nan
+        case = sum(c for (a, b), c in pairs.items() if a != b and base_key(a) == base_key(b))
+        summary.append([g, total, len(on_kb), 100 * adj, 100 * chance, 100 * case / max(total, 1)])
+        for (a, b), c in pairs.most_common(top):
+            rows.append([g, repr(a), repr(b), c, 100 * c / total, "yes" if adjacent(a, b) else ""])
+    rep.table("neighbours", "Substitutions between neighbouring QWERTY keys",
+              ["group", "substitutions", "both on main block", "% adjacent", "% adjacent if random", "% same key, other case"],
+              summary,
+              "Pooled over seeds. '% adjacent if random': expected share if the wrong key were drawn uniformly "
+              f"from the other {len(keyboard_keys) - 1} main-block keys, given the observed target keys. "
+              "Space, backspace, enter and shift are not on the main block grid.")
+    rep.table("confusions", f"Top {top} substitutions per group (target -> predicted)",
+              ["group", "target", "predicted", "count", "% of group's substitutions", "adjacent"], rows,
+              "Pooled over seeds.")
+
+
+def table_hands(rep, groups, gt):
+    hands_of = np.array([hand(c) for c in gt["text"]])
+    order = ["left", "right", "space", "other"]
+    rows = []
+    for g, rs in groups.items():
+        for h in order:
+            m = hands_of == h
+            if not m.any():
+                continue
+            sd = [100 * (r["phases"]["test"]["sub"][m].sum() + r["phases"]["test"]["del"][m].sum()) / m.sum() for r in rs]
+            ins = [sum(hand(c) == h for c in r["phases"]["test"]["ins_chars"]) / m.sum() * 100 for r in rs]
+            rows.append([g, h, int(m.sum()), mean_sd(sd), mean_sd(ins)])
+    rep.table("hands", "Left- vs right-hand errors",
+              ["group", "hand", "target chars", "sub+del % of target chars", "insertions % of target chars"], rows,
+              "Hand from the standard touch-typing assignment (left: `12345 qwert asdfg zxcvb; right: the rest of "
+              "the main block, backspace, enter); the typist's actual fingering is not recorded. "
+              "Mean ± sd over seeds, windowed decoding. Left wrist = left band, so this is also a per-band comparison.")
+
+
+def utterance_errors(e: dict, utt: np.ndarray, n_utt: int) -> np.ndarray:
+    return np.bincount(utt, weights=e["sub"] + e["del"] + e["ins"], minlength=n_utt)
+
+
+def paired_bootstrap(Ea: np.ndarray, Eb: np.ndarray, N: np.ndarray, B: int, rng, resample_seeds: bool,
+                     same_checkpoints: bool = False):
+    """Ea, Eb: (seeds, utterances) error counts; N: target chars per utterance.
+    Utterances are always resampled jointly for a and b (paired). With
+    resample_seeds, seeds are resampled too: independently for two different
+    models, or with the same indices when row k of Ea and Eb comes from the
+    same checkpoint (same_checkpoints, e.g. windowed vs full-session decoding).
+    Returns the observed CER difference a - b (points), its 95% interval and
+    a two-sided bootstrap p-value."""
+    assert not same_checkpoints or len(Ea) == len(Eb)
+    obs = 100 * (Ea.mean(0).sum() - Eb.mean(0).sum()) / N.sum()
+    U = len(N)
+    deltas = np.empty(B)
+    for b in range(B):
+        u = rng.integers(U, size=U)
+        a, bb = Ea, Eb
+        if resample_seeds:
+            ka = rng.integers(len(Ea), size=len(Ea))
+            kb = ka if same_checkpoints else rng.integers(len(Eb), size=len(Eb))
+            a, bb = Ea[ka], Eb[kb]
+        deltas[b] = 100 * (a.mean(0)[u].sum() - bb.mean(0)[u].sum()) / N[u].sum()
+    lo, hi = np.percentile(deltas, [2.5, 97.5])
+    p = min(1.0, 2 * min((deltas <= 0).mean(), (deltas >= 0).mean()))
+    return obs, lo, hi, p
+
+
+def table_bootstrap(rep, groups, gt, pairs, B, seed):
+    utt = gt["utterance"]
+    n_utt = utt.max() + 1
+    N = np.bincount(utt, minlength=n_utt).astype(float)
+    rows = []
+    for a, b in pairs:
+        if a not in groups or b not in groups:
+            print(f"bootstrap: skipping {a} vs {b} (missing group)")
+            continue
+        Ea = np.stack([utterance_errors(r["phases"]["test"], utt, n_utt) for r in groups[a]])
+        Eb = np.stack([utterance_errors(r["phases"]["test"], utt, n_utt) for r in groups[b]])
+        for variant, rs in (("utterances", False), ("seeds+utterances", True)):
+            obs, lo, hi, p = paired_bootstrap(Ea, Eb, N, B, np.random.default_rng(seed), rs)
+            rows.append([f"{a} - {b}", variant, f"{len(Ea)} / {len(Eb)}", obs, lo, hi, fmt(p, 4)])
+        # same-seed pairs, for reference
+        sa = {r["seed"]: r["test_cer"] for r in groups[a]}
+        sb = {r["seed"]: r["test_cer"] for r in groups[b]}
+        common = sorted(set(sa) & set(sb))
+        d = [sa[s] - sb[s] for s in common]
+        rows.append([f"{a} - {b}", "same-seed differences: " + ", ".join(f"s{s} {x:+.2f}" for s, x in zip(common, d)),
+                     len(common), np.mean(d) if d else None, None, None, ""])
+    rep.table("bootstrap", "Paired bootstrap over test utterances",
+              ["comparison", "resampling", "seeds a / b", "CER diff (points)", "95% low", "95% high", "p (two-sided)"],
+              rows,
+              f"{n_utt} utterances (prompts) in the test session, {B} resamples, windowed decoding. Negative = "
+              "first group better. 'utterances': errors averaged over each group's seeds, utterances resampled "
+              "(test-set noise only). 'seeds+utterances': seeds resampled within each group as well, so the "
+              "interval also covers training-seed noise; with 2-3 seeds per group that part is coarse.")
+
+
+def position_bins(r_phase: dict, gt: dict, positions_of, edges):
+    """Errors and target characters per bin of positions_of(emission index)."""
+    pos_ref = positions_of(gt["emission"])
+    errs_ref = r_phase["sub"] + r_phase["del"]
+    nb = len(edges) - 1
+    which = np.clip(np.digitize(pos_ref, edges) - 1, 0, nb - 1)
+    E = np.bincount(which, weights=errs_ref, minlength=nb)
+    if len(r_phase["ins_frames"]):
+        wi = np.clip(np.digitize(positions_of(r_phase["ins_frames"]), edges) - 1, 0, nb - 1)
+        E += np.bincount(wi, minlength=nb)
+    Nn = np.bincount(which, minlength=nb)
+    return E, Nn
+
+
+def table_gap(rep, groups, gt, B, seed, plt):
+    utt = gt["utterance"]
+    n_utt = utt.max() + 1
+    N = np.bincount(utt, minlength=n_utt).astype(float)
+    rows = []
+    with_full = {g: [r for r in rs if "test_full" in r["phases"]] for g, rs in groups.items()}
+    with_full = {g: rs for g, rs in with_full.items() if rs}
+    for g, rs in with_full.items():
+        Ef = np.stack([utterance_errors(r["phases"]["test_full"], utt, n_utt) for r in rs])
+        Ew = np.stack([utterance_errors(r["phases"]["test"], utt, n_utt) for r in rs])
+        obs, lo, hi, p = paired_bootstrap(Ef, Ew, N, B, np.random.default_rng(seed), True,
+                                          same_checkpoints=True)
+        per_seed = ", ".join(f"s{r['seed']} {r['full_cer'] - r['test_cer']:+.2f}" for r in rs)
+        rows.append([g, len(rs), per_seed, obs, lo, hi, fmt(p, 4)])
+    rep.table("gap", "Full-session minus windowed test CER",
+              ["group", "seeds", "per seed", "mean gap (points)", "95% low", "95% high", "p (two-sided)"], rows,
+              "Positive = full-session decoding is worse. Paired bootstrap over utterances and seeds (same "
+              "checkpoint decoded both ways). Runs whose full-session pass was skipped are left out. TDS must "
+              "show exactly 0 (each emission sees only its own 125 frames).")
+
+    # Error rate by position inside the decoding window
+    edges_w = np.arange(0, WINDOW_EMIT_FRAMES + 50, 50)
+    edges_w[-1] = WINDOW_EMIT_FRAMES
+    in_window = lambda e: np.asarray(e) % WINDOW_EMIT_FRAMES
+    rows, curves = [], {}
+    for g, rs in with_full.items():
+        for phase in ("test", "test_full"):
+            E = Nn = 0
+            for r in rs:
+                e, nn = position_bins(r["phases"][phase], gt, in_window, edges_w)
+                E, Nn = E + e, Nn + nn
+            rate = 100 * E / np.maximum(Nn, 1)
+            curves[(g, phase)] = rate
+            rows.append([g, "windowed" if phase == "test" else "full session"] + [f"{x:.1f}" for x in rate])
+    centers_s = (edges_w[:-1] + edges_w[1:]) / 2 * FRAME_S
+    rep.table("gap_window_position", "Error rate by position inside the 498-frame decoding window",
+              ["group", "decoding"] + [f"{a * FRAME_S:.1f}-{b * FRAME_S:.1f} s" for a, b in zip(edges_w[:-1], edges_w[1:])],
+              rows,
+              "Errors per 100 target characters, pooled over seeds. Position = emission index mod 498 (window k "
+              "emits frames 498k..498k+497 after 124 frames = 1 s of context). If windowed decoding loses at the "
+              "start of each window (too little past context) its curve is high on the left; the full-session row "
+              "has no windows and serves as the control.")
+
+    # Error rate by minute into the session
+    edges_t = np.arange(0, gt["n_emissions"] + 60 / FRAME_S, 60 / FRAME_S)
+    minute = lambda e: np.asarray(e)
+    rows, tcurves = [], {}
+    for g, rs in with_full.items():
+        for phase in ("test", "test_full"):
+            E = Nn = 0
+            for r in rs:
+                e, nn = position_bins(r["phases"][phase], gt, minute, edges_t)
+                E, Nn = E + e, Nn + nn
+            rate = 100 * E / np.maximum(Nn, 1)
+            tcurves[(g, phase)] = (rate, Nn)
+            rows.append([g, "windowed" if phase == "test" else "full session"] + [f"{x:.0f}" for x in rate])
+    rep.table("gap_session_time", "Error rate by minute into the test session",
+              ["group", "decoding"] + [f"{i}" for i in range(len(edges_t) - 1)], rows,
+              "Errors per 100 target characters per minute of the session, pooled over seeds. A full-session "
+              "curve that drifts up over the session (and a windowed one that does not) points to the RNN state "
+              "degrading over a sequence ~225x longer than its 5 s training windows.")
+
+    if plt is None:
+        return
+    groups_plotted = list(with_full)
+    fig, axes = plt.subplots(1, len(groups_plotted), figsize=(3.6 * len(groups_plotted), 3), sharey=True, squeeze=False)
+    for ax, g in zip(axes[0], groups_plotted):
+        ax.plot(centers_s, curves[(g, "test")], marker="o", ms=3, label="windowed")
+        ax.plot(centers_s, curves[(g, "test_full")], marker="s", ms=3, ls="--", label="full session")
+        ax.set_title(g, fontsize=9)
+        ax.set_xlabel("position in window (s after 1 s context)")
+    axes[0][0].set_ylabel("errors / 100 target chars")
+    axes[0][0].legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(rep.out / "figures" / "gap_window_position.png", dpi=150)
+    plt.close(fig)
+    fig, axes = plt.subplots(1, len(groups_plotted), figsize=(3.6 * len(groups_plotted), 3), sharey=True, squeeze=False)
+    mins = np.arange(len(edges_t) - 1) + 0.5
+    for ax, g in zip(axes[0], groups_plotted):
+        for phase, style in (("test", "-"), ("test_full", "--")):
+            rate, nn = tcurves[(g, phase)]
+            ok = nn > 0
+            ax.plot(mins[ok], rate[ok], ls=style, marker="o", ms=2.5,
+                    label="windowed" if phase == "test" else "full session")
+        ax.set_title(g, fontsize=9)
+        ax.set_xlabel("minute into session")
+    axes[0][0].set_ylabel("errors / 100 target chars")
+    axes[0][0].legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(rep.out / "figures" / "gap_session_time.png", dpi=150)
+    plt.close(fig)
+    rep.figure("Figures: `figures/gap_window_position.png`, `figures/gap_session_time.png`.")
+
+
+def figure_sdi(rep, groups, n, plt):
+    if plt is None:
+        return
+    names = list(groups)
+    vals = {k: [np.mean([rates(r["phases"]["test"], n)[k] for r in groups[g]]) for g in names]
+            for k in ("sub", "del", "ins")}
+    fig, ax = plt.subplots(figsize=(1 + 0.9 * len(names), 3.2))
+    bottom = np.zeros(len(names))
+    for k, label in (("sub", "substitution"), ("del", "deletion"), ("ins", "insertion")):
+        ax.bar(names, vals[k], bottom=bottom, label=label)
+        bottom += vals[k]
+    ax.set_ylabel("% of target characters")
+    ax.set_title("Test errors by type (windowed, mean over seeds)", fontsize=10)
+    ax.tick_params(axis="x", rotation=45, labelsize=8)
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(rep.out / "figures" / "sdi.png", dpi=150)
+    plt.close(fig)
+    rep.figure("Figure: `figures/sdi.png` (S/D/I per group).")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--runs_dir", required=True)
+    ap.add_argument("--data_root", default="data/89335547")
+    ap.add_argument("--config_path", default=str(ROOT / "third_party/emg2qwerty/config/user/single_user.yaml"))
+    ap.add_argument("--out", default="report")
+    ap.add_argument("--pairs", nargs="+", default=["bilstm-e80:tds-e80", "bilstm-e80:unilstm-e80"],
+                    help="group pairs a:b for the paired bootstrap (CER a - b)")
+    ap.add_argument("--groups", nargs="+", default=None,
+                    help="only these groups (default: all found)")
+    ap.add_argument("--bootstrap", type=int, default=10000)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        plt = None
+        print("matplotlib not installed: tables only, no figures")
+
+    from emg2qwerty.charset import charset
+    cs = charset()
+    gt = load_test_session(Path(args.data_root), Path(args.config_path))
+    n = len(gt["text"])
+    print(f"test session: {n} target characters, {gt['utterance'].max() + 1} utterances "
+          f"({gt['n_prompts']} prompts), {gt['n_emissions']} emissions")
+
+    runs = load_runs(Path(args.runs_dir), gt, cs.null_class, cs.labels_to_str)
+    if args.groups:
+        runs = [r for r in runs if r["group"] in args.groups]
+    assert runs, f"no runs with test_predictions.npz under {args.runs_dir}"
+    groups = defaultdict(list)
+    for r in runs:
+        groups[r["group"]].append(r)
+    groups = dict(groups)
+    print("groups: " + ", ".join(f"{g} ({len(rs)})" for g, rs in groups.items()))
+
+    rep = Report(Path(args.out))
+    table_runs(rep, runs, n)
+    table_groups(rep, groups, n)
+    figure_sdi(rep, groups, n, plt)
+    table_confusions(rep, groups)
+    table_hands(rep, groups, gt)
+    table_bootstrap(rep, groups, gt, [tuple(p.split(":")) for p in args.pairs], args.bootstrap, args.seed)
+    table_gap(rep, groups, gt, args.bootstrap, args.seed, plt)
+    rep.write(
+        "# Error analysis (test session)\n\n"
+        f"Generated by `scripts/analyze.py` from {len(runs)} runs in {len(groups)} groups. "
+        f"Test session: {n} target characters, {gt['utterance'].max() + 1} utterances. "
+        "Test data is used for reporting only; no choice in this project was made on it."
+    )
+    print(f"\nwrote {args.out}/analysis.md, {args.out}/tables/, {args.out}/figures/")
+
+
+if __name__ == "__main__":
+    main()

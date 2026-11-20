@@ -32,6 +32,26 @@ greedy CTC decoding. Checkpoint selected by best val/CER. Run names are
 - The 40-epoch baseline reached 23.1% val CER; the handout quotes about 30% for the course baseline at 40 epochs. Before quoting the 30% figure as a comparison, check how the course notebook's run differs from ours (seed, batch size, schedule).
 - Windowed and full-session test decoding give the same CER for TDS (20.55 = 20.55), as predicted from its fixed 125-frame receptive field.
 
+## Stage 1 results, all seeds (2026-11-20)
+
+80 epochs, peak lr 1e-3, best-val-CER checkpoint, greedy decoding. Test CER windowed is the headline. Mean ± sd over seeds (sd with ddof=1). Val CER for UniLSTM seeds 1-2 and for the one-or-two-seed models other than seed 0 still to be copied from results.json (`summary()`).
+
+| Model       | Seeds | Val CER          | Test CER windowed (per seed)              | Mean ± sd     | Test CER full session (per seed)     |
+|-------------|-------|------------------|-------------------------------------------|---------------|--------------------------------------|
+| BiLSTM      | 3     | 17.80 ± 0.34     | 20.51, 20.25, 18.76                       | 19.84 ± 0.94  | 21.18, 29.63, 16.90                  |
+| BiGRU       | 2     | 18.61 (s0)       | 19.65, 19.65                              | 19.65 ± 0.00  | 21.76 (s0)                           |
+| CNN+BiLSTM  | 2     | 18.56 (s0)       | 20.40, 19.88                              | 20.14 ± 0.37  | 19.60 (s0)                           |
+| TDS         | 3     | 19.05 ± 0.31     | 20.55, 21.79, 21.09                       | 21.14 ± 0.62  | = windowed (all 3)                   |
+| UniLSTM     | 3     | 20.98 (s0)       | 23.02, 22.78, 22.11                       | 22.64 ± 0.47  | 22.43 (s0)                           |
+| Transformer | 2     | 23.81 (s0)       | 25.65, 25.33                              | 25.49 ± 0.23  | skipped (O(T^2))                     |
+
+Same-seed differences in test CER (windowed):
+- BiLSTM - UniLSTM: -2.51, -2.53, -3.35. Every seed, about 2.8 points: future context is worth something, and this is the most solid claim so far.
+- BiLSTM - TDS: -0.04, -1.54, -2.33. Mean -1.3, but one seed is a tie; the paired bootstrap (`scripts/analyze.py`) decides whether to call it.
+- TDS - UniLSTM: -2.47, -0.99, -1.02. A fixed 1 s causal window beats an LSTM with unbounded past, at least under windowed decoding, which restarts the LSTM state every 4 s (see the windowed vs full-session analysis item: UniLSTM's full-session CER for seed 0 was 0.6 lower).
+- BiGRU and CNN+BiLSTM sit inside the BiLSTM-TDS range; no separate claims (one or two seeds).
+- Full session vs windowed for BiLSTM: +0.67, +9.38, -1.86. The seed-1 jump to 29.63 is the strongest evidence yet for length-extrapolation failure of a bidirectional RNN on an 18.8-minute sequence; the analysis item below tests it.
+
 ## Stage 1 seed-0 results (2026-11-19)
 
 All 80 epochs, peak lr 1e-3, seed 0, greedy decoding, best-val-CER checkpoint. Test CER windowed is the headline for every model. Runs on L4 except where noted.
@@ -61,6 +81,8 @@ On T4 a TDS training epoch takes about 105 s (120 steps of batch 32, so about 0.
 
 ## T4 plan: trimmed seeds (about 25 T4 GPU-hours left, 2026-11-19)
 
+Status 2026-11-20: priorities 1-3 done (plus bigru, cnn-rnn and xfmr seed 1). Priority 0 is replaced by the generic "runs without test predictions" cell (any run missing `test_predictions.npz`). Stage 2 is now sampling rate for TDS and BiLSTM, 6 runs (below).
+
 Time per 80-epoch run on T4 (assumed from the measured 105 s/epoch for TDS and the measured L4 ratios; validation and test add a few minutes): TDS about 2.4 h, BiLSTM about 2.0-2.4 h, UniLSTM about 2.4 h, Transformer about 2.4 h.
 
 The key claims are about three models: TDS (fixed 1 s causal window), BiLSTM (unbounded past and future) and UniLSTM (unbounded past, no future). Only these get three seeds. BiGRU and CNN+BiLSTM keep one seed and are reported against the seed spread of the three-seed models ("within seed noise of BiLSTM" or not), without claims of their own.
@@ -88,6 +110,8 @@ Evidence that the schedule is the issue: 15 epochs at peak lr 1e-3 (epochs 10-25
 Run: `xfmr-lr3e-4-e80-s0`, peak lr 3e-4, everything else unchanged (warmup 10 epochs, cosine to 80, same data, augmentation, seed, model). One change only, so any difference is the learning rate.
 
 Decision rule, val only: the Transformer configuration with the lower best val CER of the two (1e-3 or 3e-4) is reported as "Transformer (lr tuned on val)" in a separately labelled row; the untuned row stays in the table. Interpretation: if the tuned run comes within seed noise of the RNNs/TDS, the earlier gap was the schedule; if it stays well behind, it is the architecture at this data size (about 4 h of training data). Caveat for the write-up: the Transformer then had two tries at the learning rate and the other models one, so a tuned Transformer that only matches them does not show it is better.
+
+**Result (2026-11-20): rejected.** `xfmr-lr3e-4-e80-s0`: best val CER 62.43 (vs 23.81 at 1e-3), test 64.02, about 57% of characters missed (deletions), blank-only output until about epoch 26. By the val rule the Transformer row stays at lr 1e-3. Reading: a lower peak lr did not shorten the blank plateau (it ended at about the same epoch, 26 vs 25) and the epochs after it, at a lower lr, achieved far less, so "the peak lr is too high" is not the explanation. The Transformer's deficit is reported as architecture at this data size under the shared schedule, with one tried alternative that made it worse. Not tested (no budget): longer training, a higher lr, conv subsampling. Note for the report: the earlier plan text said a plateau at too high an lr is a known failure; this run is evidence against that explanation here.
 
 Before launching, check `curves('xfmr-e80-s0')`: if train loss also sat flat at the blank level during epochs 10-25, it is an optimisation plateau, which supports this run. If train loss fell while val CER stayed at 100%, the problem is elsewhere (decoding of a model that emits few non-blank frames) and lr is the wrong knob.
 
@@ -173,38 +197,43 @@ Analysis: break CER down by left-hand vs right-hand characters for
 left-only/right-only runs. Build a QWERTY layout map assigning each
 character to left or right hand.
 
-### Stage 2e: Sampling rate (1 seed each, best Stage 1 model)
+### Stage 2e: Sampling rate (TDS and BiLSTM, seed 0) -- implemented 2026-11-20
 
-Downsample raw EMG with scipy.signal.decimate (8th-order Chebyshev I
-anti-aliasing filter) before the spectrogram. Adjust n_fft and hop_length
-to keep the spectrogram output at 125 Hz, so CTC sequence lengths are
-unchanged and the temporal encoder operates identically.
+Question: how much of the EMG bandwidth do the models need? sEMG power sits mostly at 20-450 Hz, so 1000 Hz (Nyquist 500) should cost little and 250 Hz (Nyquist 125) should cost a lot.
 
-Confound to report: the frequency bin width stays 31.25 Hz, but the number
-of bins drops with the rate (33 / 17 / 9 / 5 bins per channel), so the MLP
-input shrinks from 528 to 272 / 144 / 80 features and its first layer has
-fewer parameters. A lower-rate run therefore differs in three linked ways:
-less bandwidth, fewer input features, fewer parameters. SpecAugment's
-frequency mask (up to 4 bins) also covers a larger share of the band and
-needs scaling or a note.
+Implementation (`src/transforms.py`, `--sample_rate_hz` in train.py):
+- The dataset still cuts windows from the 2 kHz recording (labels, window length, padding, band rotation and the 60 ms left/right alignment jitter are all in 2 kHz samples and unchanged). Then `Downsample` low-pass filters and decimates with `scipy.signal.resample_poly(x, 1, factor)`: Kaiser-windowed FIR, cutoff at the new Nyquist frequency, applied with zero phase (no time shift against the labels). Checked: at 500 Hz a 100 Hz tone keeps rms 1.000, a 300 Hz tone drops to 0.002.
+- n_fft and hop scale with the rate, so the STFT window stays 32 ms, frames stay at 125 Hz, a window still gives 622 frames (checked for every rate), and the encoders and CTC see sequences of identical length.
 
-| Run name | Rate   | n_fft | hop | Nyquist | Est. units |
-|----------|--------|-------|-----|---------|------------|
-| sr-2000  | 2000Hz | 64    | 16  | 1000Hz  | (baseline) |
-| sr-1000  | 1000Hz | 32    | 8   | 500Hz   | 1.15-1.7  |
-| sr-500   | 500Hz  | 16    | 4   | 250Hz   | 1.15-1.7  |
-| sr-250   | 250Hz  | 8     | 2   | 125Hz   | 1.15-1.7  |
+| Rate    | n_fft | hop | Nyquist | Freq bins | MLP input per band | SpecAugment freq mask | Runs |
+|---------|-------|-----|---------|-----------|--------------------|-----------------------|------|
+| 2000 Hz | 64    | 16  | 1000 Hz | 33        | 528                | up to 4 bins          | tds-e80-s0, bilstm-e80-s0 (Stage 1) |
+| 1000 Hz | 32    | 8   | 500 Hz  | 17        | 272                | up to 2 bins          | tds-sr1000-e80-s0, bilstm-sr1000-e80-s0 |
+| 500 Hz  | 16    | 4   | 250 Hz  | 9         | 144                | up to 1 bin           | tds-sr500-e80-s0, bilstm-sr500-e80-s0 |
+| 250 Hz  | 8     | 2   | 125 Hz  | 5         | 80                 | up to 1 bin           | tds-sr250-e80-s0, bilstm-sr250-e80-s0 |
 
-Stage 2e subtotal: 3 runs at 80 epochs, ~3.5 units if TDS, ~5.1 if an RNN (no speed-up assumed from the lower sampling rate until measured)
+Confounds to state in the report (a lower-rate run differs in more than bandwidth):
+1. **Smaller MLP input.** The bin width stays 31.25 Hz, so fewer bins means the per-band MLP's first layer shrinks (528 -> 80 inputs), and the model has fewer parameters (exact counts in each run's results.json / config.json, `total_params`). The encoders are unchanged. Not corrected for: matching the parameter count would mean changing the MLP width, a second variable.
+2. **SpecAugment frequency masking** is scaled to hide the same share of the bins (4/33 -> 2/17, 1/9, 1/5). At 500 and 250 Hz one bin is 11% and 20% of the spectrum, so the augmentation is coarser and relatively stronger at 250 Hz.
+3. **Filter lookahead.** The zero-phase filter looks 5 x factor ms ahead (40 ms at 250 Hz). This does not matter for BiLSTM; for TDS it means the 250 Hz model is not strictly causal (40 ms of lookahead).
+4. **Window edges.** In training each window is filtered on its own, so its first and last ~10 output samples see zero-padding; the test session is filtered as a whole. Those samples lie inside the 900 ms / 100 ms context padding, so the effect should be negligible.
+5. One seed per rate. The noise floor is the Stage 1 seed spread (sd 0.6 for TDS, 0.9 for BiLSTM on test; 0.3 on val for both).
 
-### Error analysis (no training, free)
+Runs: TDS and BiLSTM at 1000 / 500 / 250 Hz, seed 0 (same seed as their 2000 Hz point). Order in the notebook: 250, 1000, 500, so the ends of the curve exist first. About 2.4 h per run on T4 (same frame rate and model, so no speed-up is expected; the decimation adds about 1 ms of CPU per window): about 14 T4 hours for all six.
 
-For best model and TDS baseline, on test set:
-- S/D/I breakdown
-- Per-character error rate vs character frequency in training data
-- Substitution confusion: are errors on keyboard-neighbor or same-finger keys?
-- Left-hand vs right-hand character CER
-- Special key behavior (space, backspace, shift, enter)
+Smoke tests (CPU, 2 epochs): see HANDOFF.md.
+
+### Error analysis (no training, free) -- `scripts/analyze.py`, 2026-11-20
+
+Runs from the saved `test_predictions.npz` of every run (notebook section 4); writes CSV + Markdown tables, figures and `analysis.md`. Test data is used for reporting only.
+- Runs and groups: val / windowed / full-session CER per run and mean ± sd per group; the CER recomputed from the saved predictions is checked against the logged one.
+- S/D/I breakdown, computed with `editops(target, pred)`, so deletion = missed target character and insertion = extra predicted character (the course metric swaps these two names; CER is unaffected).
+- Top substitution pairs per group, and the share of substitutions between adjacent QWERTY keys (key centres <= 1.3 key widths apart, with row stagger) against the share expected for a uniformly random wrong key.
+- Left- vs right-hand error rate (standard touch-typing assignment; space and shift kept apart; insertions counted by the hand of the inserted key). Left hand = left wristband, so this is also a per-band comparison.
+- Paired bootstrap over the 153 test utterances (prompts): BiLSTM vs TDS and BiLSTM vs UniLSTM by default (`--pairs`). Two intervals: utterances only (errors averaged over seeds), and seeds + utterances (training noise included).
+- Windowed vs full-session gap (next section).
+Tested on synthetic runs built from the real test targets with planted error patterns (window-start errors, drift over the session, neighbour substitutions): all were recovered, and TDS's windowed = full gap comes out as exactly 0 with a zero-width interval.
+Dropped from the original list: per-character error vs training frequency (needs the training label counts; add if time allows).
 
 ### Analysis item: windowed vs full-session test decoding of RNNs
 
@@ -219,6 +248,7 @@ Analysis, from saved predictions (`test_predictions.npz`: target text, predicted
 - Edge effect: windowed-mode error rate as a function of position inside the 498-frame emitting part of a window (first and last 0.5 s vs the middle). Mechanism 2 predicts more errors near window starts, most for UniLSTM.
 - Drift: full-session error rate against time into the session (e.g. per 1-minute segment), compared with windowed mode on the same segments. Mechanism 1 predicts a full-session excess that grows with time or appears early in the backward direction.
 - Where errors differ: substitutions vs deletions vs insertions for the two modes.
+Implemented in `scripts/analyze.py` (tables `gap`, `gap_window_position`, `gap_session_time`, figures `gap_window_position.png`, `gap_session_time.png`). The full-session row of the window-position table is the control: it has no windows, so any rise at the window start in the windowed row is the edge effect. Stage 1 gaps for BiLSTM over three seeds: +0.67, +9.38, -1.86, so one seed breaks down badly on the full session; the per-minute curve shows whether it degrades progressively (drift) or from the start.
 The CNN+BiLSTM fits neither mechanism cleanly (bidirectional, yet better on full sessions); if this holds across the analysis, say so rather than forcing it into one story.
 
 ## Budget summary

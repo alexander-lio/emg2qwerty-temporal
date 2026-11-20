@@ -11,10 +11,20 @@ Usage (full run, meant for Colab):
 
 Encoder types: tds, bilstm, bigru, unilstm, cnn_rnn, transformer
 
+Sampling-rate experiment: --sample_rate_hz 1000/500/250 decimates the 2 kHz
+EMG (anti-aliased) and scales the STFT to keep 125 frames/s; see
+src/transforms.py.
+
 Resuming: if <output_dir>/checkpoints/last.ckpt exists, training resumes from
 it, but only if the saved config.json matches the current config exactly.
 A changed config needs a new run name (new output_dir). If results.json
 already exists the run is finished and the script exits without doing anything.
+
+--retest: no training at all. Loads the best-val-CER checkpoint of an existing
+run directly, reruns validation + test, and writes results.json and
+test_predictions.npz (an older results.json is kept as results.prev.json).
+The data front end (sampling rate) is taken from the run's config.json.
+Exits cleanly, doing nothing, if the run has no best checkpoint.
 """
 
 import argparse
@@ -65,6 +75,7 @@ from emg2qwerty.transforms import (
 )
 
 from src.lightning_module import EMGModule
+from src.transforms import SAMPLE_RATES_HZ, Downsample, front_end
 
 
 # --- Encoder configs (PLAN.md lists these with exact parameter counts) ---
@@ -212,40 +223,47 @@ def load_session_list(config_path: Path) -> dict:
     return splits
 
 
-def build_transforms(n_fft: int = 64, hop_length: int = 16, train: bool = True):
-    """Build the transform pipeline matching the baseline config."""
+def build_transforms(fe: dict, train: bool = True):
+    """Transform pipeline of the baseline config, plus the downsampling step
+    of the sampling-rate experiment (a no-op at 2 kHz). fe = front_end(rate)."""
+    spectrogram = [
+        Downsample(fe["downsample_factor"]),
+        LogSpectrogram(n_fft=fe["n_fft"], hop_length=fe["hop_length"]),
+    ]
     if train:
         return Compose([
             ToTensor(fields=["emg_left", "emg_right"]),
             ForEach(transform=RandomBandRotation(offsets=[-1, 0, 1])),
-            TemporalAlignmentJitter(max_offset=120),
-            LogSpectrogram(n_fft=n_fft, hop_length=hop_length),
+            TemporalAlignmentJitter(max_offset=120),  # 2 kHz samples (60 ms)
+            *spectrogram,
             SpecAugment(
                 n_time_masks=3,
                 time_mask_param=25,
                 n_freq_masks=2,
-                freq_mask_param=4,
+                freq_mask_param=fe["freq_mask_param"],
             ),
         ])
     else:
         return Compose([
             ToTensor(fields=["emg_left", "emg_right"]),
-            LogSpectrogram(n_fft=n_fft, hop_length=hop_length),
+            *spectrogram,
         ])
 
 
 def build_datasets(
     data_root: Path,
     session_splits: dict,
-    n_fft: int = 64,
-    hop_length: int = 16,
+    sample_rate_hz: int = 2000,
     window_length: int = 8000,
     padding: tuple = (1800, 200),
     max_train_sessions: int = -1,
 ):
-    """Build train/val/test datasets."""
-    train_transform = build_transforms(n_fft, hop_length, train=True)
-    eval_transform = build_transforms(n_fft, hop_length, train=False)
+    """Build train/val/test datasets. Windows and padding are in 2 kHz
+    samples at every sampling rate: the dataset cuts windows from the raw
+    2 kHz recording and the transform downsamples them afterwards."""
+    fe = front_end(sample_rate_hz)
+    train_transform = build_transforms(fe, train=True)
+    eval_transform = build_transforms(fe, train=False)
 
     train_sessions = session_splits["train"]
     if max_train_sessions > 0:
@@ -287,6 +305,134 @@ def build_datasets(
     return train_dataset, val_dataset, test_dataset
 
 
+def find_best_checkpoint(output_dir: Path) -> tuple[str | None, float | None]:
+    """Best-val-CER checkpoint of a run and its val CER, or (None, None).
+
+    ModelCheckpoint (save_top_k=1) keeps the best checkpoint besides
+    last.ckpt, and last.ckpt stores the callback state with its file name and
+    score. The file name is looked up in this run's checkpoints/ folder (the
+    stored absolute path may come from another machine). Fallback: the only
+    checkpoint that is not last.ckpt. last.ckpt itself is never returned: it
+    is the final epoch, not the best one."""
+    ckpt_dir = output_dir / "checkpoints"
+    last = ckpt_dir / "last.ckpt"
+    if last.exists():
+        try:
+            state = torch.load(last, map_location="cpu")
+            for key, cb in state.get("callbacks", {}).items():
+                if "ModelCheckpoint" in str(key) and cb.get("best_model_path"):
+                    path = ckpt_dir / Path(cb["best_model_path"]).name
+                    if path.exists() and path.name != "last.ckpt":
+                        score = cb.get("best_model_score")
+                        return str(path), (float(score) if score is not None else None)
+        except Exception as e:  # unreadable last.ckpt: fall back to the folder
+            print(f"could not read the callback state of {last}: {e}")
+    cands = [p for p in ckpt_dir.glob("*.ckpt") if p.name != "last.ckpt"] if ckpt_dir.exists() else []
+    if len(cands) == 1:
+        return str(cands[0]), None
+    if len(cands) > 1:
+        raise SystemExit(f"cannot identify the best checkpoint among {cands}")
+    return None, None
+
+
+def make_loaders(args, train_ds, val_ds, test_ds):
+    common = dict(num_workers=args.num_workers, collate_fn=WindowedEMGDataset.collate,
+                  pin_memory=(args.accelerator != "cpu"),
+                  persistent_workers=(args.num_workers > 0))
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, **common)
+    val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, **common)
+    test_loader = DataLoader(test_ds, batch_size=1, shuffle=False, **common)
+    return train_loader, val_loader, test_loader
+
+
+def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loader, results):
+    """Validate + test the best checkpoint, write results.json and
+    test_predictions.npz. `results` holds the run-level fields to save."""
+    print(f"Best checkpoint: {best_path}")
+    module = EMGModule.load_from_checkpoint(best_path)
+    module.test_full_budget_s = args.test_full_budget_s
+
+    log("validate best checkpoint")
+    val_results = trainer.validate(module, val_loader)
+    log("test: windowed, then full session if feasible")
+    t0 = time.time()
+    test_results = trainer.test(module, test_loader)
+    test_time = time.time() - t0
+    log(f"test done in {test_time:.0f} s (windowed pass {module.test_windowed_time_s} s); "
+        f"full session: {module.test_full_info}")
+
+    results.update({
+        "test_decode_time_s": test_time,
+        "test_windowed_time_s": module.test_windowed_time_s,
+        "test_full": module.test_full_info,
+        "best_checkpoint": best_path,
+        "val_metrics": val_results[0] if val_results else {},
+        "test_metrics": test_results[0] if test_results else {},
+    })
+    np.savez_compressed(
+        output_dir / "test_predictions.npz",
+        **{f"{phase}__{key}": np.asarray(val)
+           for phase, out in module.test_outputs.items() for key, val in out.items()},
+    )
+    with open(output_dir / "results.json", "w") as f:
+        json.dump(results, f, indent=2)
+    print(f"\nResults saved to {output_dir / 'results.json'}")
+    print(f"Val CER: {results['val_metrics'].get('val/CER', 'N/A')}")
+    print(f"Test CER (windowed, headline): {results['test_metrics'].get('test/CER', 'N/A')}")
+    print(f"Test CER (full session): {results['test_metrics'].get('test_full/CER', 'N/A')} "
+          f"[{module.test_full_info.get('status')}]")
+
+
+def retest(args, output_dir: Path) -> None:
+    """--retest: validation + test of the best checkpoint of an existing run.
+    Never builds an optimizer or calls trainer.fit, so it cannot train."""
+    best_path, best_score = find_best_checkpoint(output_dir)
+    if best_path is None:
+        print(f"--retest: {output_dir} has no best checkpoint; nothing to do (skipped).")
+        return
+    config_file = output_dir / "config.json"
+    saved = json.load(open(config_file)) if config_file.exists() else {}
+    if saved.get("encoder", args.encoder) != args.encoder:
+        raise SystemExit(f"--retest: {output_dir} holds a {saved['encoder']} run, not {args.encoder}")
+    # The data front end must match what the checkpoint was trained on, so it
+    # comes from the run's own config, not from the command line.
+    args.sample_rate_hz = saved.get("sample_rate_hz", 2000)
+    old_file = output_dir / "results.json"
+    old = json.load(open(old_file)) if old_file.exists() else {}
+    print(f"--retest: {output_dir}: loading {Path(best_path).name} "
+          f"(val CER at save time: {best_score if best_score is None else round(best_score, 2)}); "
+          f"no training. {'Old results.json kept as results.prev.json.' if old else 'No results.json yet.'}")
+
+    pl.seed_everything(saved.get("seed", args.seed), workers=True)
+    session_splits = load_session_list(Path(args.config_path))
+    if saved.get("smoke", args.smoke):
+        session_splits["train"] = session_splits["train"][:2]
+    _, val_ds, test_ds = build_datasets(Path(args.data_root), session_splits,
+                                        sample_rate_hz=args.sample_rate_hz)
+    args.batch_size = saved.get("batch_size", args.batch_size)
+    _, val_loader, test_loader = make_loaders(args, val_ds, val_ds, test_ds)
+
+    trainer = pl.Trainer(
+        accelerator=args.accelerator, devices=1,
+        logger=False, enable_checkpointing=False,
+        enable_progress_bar=sys.stdout.isatty(),
+    )
+    # Keep the run-level fields of the original results (training time etc.).
+    results = {k: v for k, v in old.items()
+               if k not in ("val_metrics", "test_metrics", "test_full", "best_checkpoint")}
+    results.setdefault("encoder", saved.get("encoder", args.encoder))
+    results.setdefault("seed", saved.get("seed", args.seed))
+    results.setdefault("max_epochs", saved.get("max_epochs"))
+    results.setdefault("total_params", saved.get("total_params"))
+    results["front_end"] = front_end(args.sample_rate_hz)
+    results["retest"] = {"time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                         "git_commit": git_commit_hash(),
+                         "best_val_CER_at_save": best_score}
+    if old:
+        old_file.replace(output_dir / "results.prev.json")
+    evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loader, results)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--encoder", type=str, default="tds",
@@ -296,6 +442,9 @@ def main():
     parser.add_argument("--warmup_epochs", type=int, default=10)
     parser.add_argument("--lr", type=float, default=1e-3,
                         help="peak learning rate of the warmup + cosine schedule")
+    parser.add_argument("--sample_rate_hz", type=int, default=2000, choices=SAMPLE_RATES_HZ,
+                        help="downsample the 2 kHz EMG to this rate (anti-aliased); "
+                             "the STFT is scaled to keep 125 frames/s")
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--num_workers", type=int, default=None,
                         help="DataLoader workers (default: one per CPU, max 8)")
@@ -308,9 +457,9 @@ def main():
                         help="skip the full-session test pass of an RNN if its "
                              "estimated time exceeds this (windowed test always runs)")
     parser.add_argument("--retest", action="store_true",
-                        help="rerun validation and test of a finished run (e.g. to "
-                             "write test_predictions.npz); no training. The old "
-                             "results.json is kept as results.prev.json")
+                        help="no training: load the best checkpoint of an existing run, "
+                             "rerun validation + test, write results.json and "
+                             "test_predictions.npz (old results.json -> results.prev.json)")
     parser.add_argument("--smoke", action="store_true",
                         help="CPU smoke test: 2 train sessions, 2 epochs "
                              "(1 warmup), batch_size=4")
@@ -331,7 +480,17 @@ def main():
     if args.output_dir is None:
         args.output_dir = f"logs/{args.encoder}-s{args.seed}"
     output_dir = Path(args.output_dir)
+
+    if args.retest:
+        if not output_dir.exists():
+            print(f"--retest: {output_dir} does not exist; nothing to do (skipped).")
+            return
+        retest(args, output_dir)
+        return
     output_dir.mkdir(parents=True, exist_ok=True)
+    if (output_dir / "results.json").exists():
+        print(f"{output_dir} already has results.json: run is finished, nothing to do.")
+        return
 
     # Seed
     pl.seed_everything(args.seed, workers=True)
@@ -346,28 +505,14 @@ def main():
     print(f"Test sessions: {len(session_splits['test'])}")
 
     # Build datasets
+    fe = front_end(args.sample_rate_hz)
     data_root = Path(args.data_root)
-    train_ds, val_ds, test_ds = build_datasets(data_root, session_splits)
+    train_ds, val_ds, test_ds = build_datasets(data_root, session_splits,
+                                               sample_rate_hz=args.sample_rate_hz)
     print(f"Train windows: {len(train_ds)}, Val windows: {len(val_ds)}, Test sessions: {len(test_ds)}")
-
-    train_loader = DataLoader(
-        train_ds, batch_size=args.batch_size, shuffle=True,
-        num_workers=args.num_workers, collate_fn=WindowedEMGDataset.collate,
-        pin_memory=(args.accelerator != "cpu"),
-        persistent_workers=(args.num_workers > 0),
-    )
-    val_loader = DataLoader(
-        val_ds, batch_size=args.batch_size, shuffle=False,
-        num_workers=args.num_workers, collate_fn=WindowedEMGDataset.collate,
-        pin_memory=(args.accelerator != "cpu"),
-        persistent_workers=(args.num_workers > 0),
-    )
-    test_loader = DataLoader(
-        test_ds, batch_size=1, shuffle=False,
-        num_workers=args.num_workers, collate_fn=WindowedEMGDataset.collate,
-        pin_memory=(args.accelerator != "cpu"),
-        persistent_workers=(args.num_workers > 0),
-    )
+    if args.sample_rate_hz != 2000:
+        print(f"Front end: {fe}")
+    train_loader, val_loader, test_loader = make_loaders(args, train_ds, val_ds, test_ds)
 
     # Build model
     enc_cfg = ENCODER_CONFIGS[args.encoder]
@@ -391,7 +536,7 @@ def main():
     })
 
     module = EMGModule(
-        in_features=528,  # 33 freq bins * 16 channels
+        in_features=fe["in_features"],  # freq bins * 16 channels (528 at 2 kHz)
         mlp_features=[384],
         encoder_type=enc_cfg["encoder_type"],
         encoder_kwargs=enc_cfg["encoder_kwargs"],
@@ -417,20 +562,16 @@ def main():
         "train_sessions": len(session_splits["train"]),
         "smoke": args.smoke,
     }
-    # The peak lr is only recorded when it differs from the default 1e-3, so
-    # configs of runs made before --lr existed still match and can resume.
+    # Settings added after the first runs are only recorded when they differ
+    # from their default, so configs of older runs still match and can resume.
     if args.lr != 1e-3:
         run_config["lr"] = args.lr
+    if args.sample_rate_hz != 2000:
+        run_config["sample_rate_hz"] = args.sample_rate_hz
+        run_config["front_end"] = fe
     config_file = output_dir / "config.json"
     last_ckpt = output_dir / "checkpoints" / "last.ckpt"
     resume_from = None
-    if (output_dir / "results.json").exists():
-        if not args.retest:
-            print(f"{output_dir} already has results.json: run is finished, nothing to do.")
-            return
-        print(f"--retest: {output_dir} is finished; validation and test only.")
-    elif args.retest:
-        raise SystemExit(f"--retest needs a finished run, but {output_dir} has no results.json")
     if last_ckpt.exists():
         with open(config_file) as f:
             saved = json.load(f)
@@ -489,58 +630,22 @@ def main():
     train_time = time.time() - t0
     print(f"\nTraining time: {train_time:.1f}s ({train_time/60:.1f}min)")
 
-    # Load best checkpoint. ModelCheckpoint keeps only the best one besides
-    # last.ckpt (save_top_k=1); fall back to finding it on disk if the
-    # callback state did not carry the path (e.g. the run folder moved).
     best_path = checkpoint_cb.best_model_path
     if not best_path or not Path(best_path).exists():
-        cands = [p for p in (output_dir / "checkpoints").glob("*.ckpt") if p.name != "last.ckpt"]
-        assert len(cands) == 1, f"cannot identify the best checkpoint among {cands}"
-        best_path = str(cands[0])
-    print(f"Best checkpoint: {best_path}")
-    module = EMGModule.load_from_checkpoint(best_path)
-    module.test_full_budget_s = args.test_full_budget_s
+        best_path, _ = find_best_checkpoint(output_dir)
+    assert best_path, f"no best checkpoint in {output_dir / 'checkpoints'}"
 
-    # Validate and test with the best-val-CER checkpoint
-    log("validate best checkpoint")
-    val_results = trainer.validate(module, val_loader)
-    log("test: windowed, then full session if feasible")
-    t0 = time.time()
-    test_results = trainer.test(module, test_loader)
-    test_time = time.time() - t0
-    log(f"test done in {test_time:.0f} s (windowed pass {module.test_windowed_time_s} s); "
-        f"full session: {module.test_full_info}")
-
-    # Save results
     results = {
         "encoder": args.encoder,
         "seed": args.seed,
         "max_epochs": args.max_epochs,
         "total_params": n_params,
+        "front_end": fe,
         "git_commits": commits,
         "train_time_s_this_process": train_time,
         "resumed": resume_from is not None,
-        "test_decode_time_s": test_time,
-        "test_windowed_time_s": module.test_windowed_time_s,
-        "test_full": module.test_full_info,
-        "best_checkpoint": best_path,
-        "val_metrics": val_results[0] if val_results else {},
-        "test_metrics": test_results[0] if test_results else {},
     }
-    if args.retest:
-        (output_dir / "results.json").replace(output_dir / "results.prev.json")
-    np.savez_compressed(
-        output_dir / "test_predictions.npz",
-        **{f"{phase}__{key}": np.asarray(val)
-           for phase, out in module.test_outputs.items() for key, val in out.items()},
-    )
-    with open(output_dir / "results.json", "w") as f:
-        json.dump(results, f, indent=2)
-    print(f"\nResults saved to {output_dir / 'results.json'}")
-    print(f"Val CER: {results['val_metrics'].get('val/CER', 'N/A')}")
-    print(f"Test CER (windowed, headline): {results['test_metrics'].get('test/CER', 'N/A')}")
-    print(f"Test CER (full session): {results['test_metrics'].get('test_full/CER', 'N/A')} "
-          f"[{module.test_full_info.get('status')}]")
+    evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loader, results)
 
 
 if __name__ == "__main__":
