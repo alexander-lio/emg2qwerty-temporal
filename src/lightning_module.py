@@ -150,6 +150,11 @@ class EMGModule(pl.LightningModule):
         # a hyperparameter, so not saved in checkpoints.
         self.test_full_budget_s: float | None = 300.0
         self.test_full_info: dict[str, Any] = {}
+        # Test predictions for offline error analysis, per phase ("test" =
+        # windowed, "test_full"): target text, predicted text, and the
+        # per-frame argmax class (uint8; 99 classes), which gives the time of
+        # every emitted character. Written by train.py to test_predictions.npz.
+        self.test_outputs: dict[str, dict[str, Any]] = {}
 
         # Metrics
         metrics = MetricCollection([CharacterErrorRates()])
@@ -289,6 +294,13 @@ class EMGModule(pl.LightningModule):
         for i in range(N):
             target = LabelData.from_labels(targets_np[: target_lengths_np[i], i])
             metrics.update(prediction=predictions[i], target=target)
+            if phase in ("test", "test_full"):  # batch size 1: one session
+                self.test_outputs[phase] = {
+                    "target_text": target.text,
+                    "pred_text": predictions[i].text,
+                    "frame_argmax": emissions[: emission_lengths[i], i]
+                    .argmax(-1).to(torch.uint8).cpu().numpy(),
+                }
 
         self.log(f"{phase}/loss", loss, batch_size=N, sync_dist=True)
         return loss

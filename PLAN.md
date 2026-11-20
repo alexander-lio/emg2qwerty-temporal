@@ -32,6 +32,65 @@ greedy CTC decoding. Checkpoint selected by best val/CER. Run names are
 - The 40-epoch baseline reached 23.1% val CER; the handout quotes about 30% for the course baseline at 40 epochs. Before quoting the 30% figure as a comparison, check how the course notebook's run differs from ours (seed, batch size, schedule).
 - Windowed and full-session test decoding give the same CER for TDS (20.55 = 20.55), as predicted from its fixed 125-frame receptive field.
 
+## Stage 1 seed-0 results (2026-11-19)
+
+All 80 epochs, peak lr 1e-3, seed 0, greedy decoding, best-val-CER checkpoint. Test CER windowed is the headline for every model. Runs on L4 except where noted.
+
+| Model        | Params    | Causal | Val CER | Test CER windowed | Test CER full session | Full - windowed |
+|--------------|-----------|--------|---------|-------------------|-----------------------|-----------------|
+| TDS          | 5,293,315 | yes    | 18.92   | 20.55             | 20.55                 | 0.00            |
+| BiLSTM       | 4,135,331 | no     | 17.59   | 20.51             | 21.18                 | +0.67           |
+| BiGRU        | 3,215,779 | no     | 18.61   | 19.65             | 21.76                 | +2.11           |
+| CNN+BiLSTM   | 4,309,075 | no     | 18.56   | 20.40             | 19.60                 | -0.80           |
+| UniLSTM      | 5,183,907 | yes    | 20.98   | 23.02             | 22.43                 | -0.59           |
+| Transformer  | 3,788,195 | no     | 23.81   | 25.65             | skipped (O(T^2))      | n/a             |
+
+Reading, one seed only: the four bidirectional or fixed-window models are within 1.3 points of each other on val and 0.9 points on test, which is likely inside seed noise. The val ranking does not carry over to test (BiLSTM is best on val by 1.0-1.3 points, tied with TDS on test). The two gaps that may be real are the unidirectional LSTM (3.4 points worse than BiLSTM on val, 2.5 on test: an estimate of what future context is worth) and the Transformer (about 5 points worse, and it trained differently, see below). Seeds 1 and 2 decide which of these hold.
+
+The Transformer stayed at 100% val CER (blank-only output) until about epoch 25 and was still improving at epoch 80, so it got about 55 useful epochs against about 75 for the others.
+
+## Is data loading the T4 bottleneck? (2026-11-19)
+
+On T4 a TDS training epoch takes about 105 s (120 steps of batch 32, so about 0.88 s per step), against about 30 s on L4. The T4 runtime has 2 CPUs and train.py asked for 4 workers.
+
+- Fix: `--num_workers` now defaults to the number of CPUs the process may use (at most 8), i.e. 2 on the T4 runtime.
+- Measured with `scripts/profile_step.py` on the Mac (10 CPUs, Apple silicon), real training data, batch 32: loading takes 0.13 s per batch in one process and 0.06 s with 4 workers; the greedy decode + CER update that runs on every training batch takes 0.005 s. Loading would have to be about 7x slower per core on the Colab CPU than here before it limits a 0.88 s step, so the T4 is most likely GPU-bound. The profiler cell in the notebook measures the same three terms on the T4 itself; run it once to confirm before relying on this.
+- Consequence: more workers will not make the T4 meaningfully faster. The ratio of T4 to L4 time (3.5x) is in line with the fp32 throughput gap between the two GPUs.
+- Possible lever, NOT adopted: mixed precision (fp16 autocast) would use the T4's tensor cores and could roughly halve epoch time. It changes numerics in the middle of a seed study, so seeds 1-2 would no longer be comparable with seed 0 without a check run. Decide only if the budget forces it, and then switch all remaining runs, not some.
+- Reproducibility note: the augmentation random streams depend on the number of workers, so a run on a 2-CPU runtime is not bitwise identical to the same seed on a bigger runtime. This acts like seed noise, not a systematic change.
+
+## T4 plan: trimmed seeds (about 25 T4 GPU-hours left, 2026-11-19)
+
+Time per 80-epoch run on T4 (assumed from the measured 105 s/epoch for TDS and the measured L4 ratios; validation and test add a few minutes): TDS about 2.4 h, BiLSTM about 2.0-2.4 h, UniLSTM about 2.4 h, Transformer about 2.4 h.
+
+The key claims are about three models: TDS (fixed 1 s causal window), BiLSTM (unbounded past and future) and UniLSTM (unbounded past, no future). Only these get three seeds. BiGRU and CNN+BiLSTM keep one seed and are reported against the seed spread of the three-seed models ("within seed noise of BiLSTM" or not), without claims of their own.
+
+| Priority | Runs | Purpose | T4 hours |
+|----------|------|---------|----------|
+| 0 | retest the 6 seed-0 runs (test only) | save test predictions for the analysis | ~0.5 |
+| 1 | tds-e80-s1, bilstm-e80-s1, unilstm-e80-s1 | second seed of the key comparison | ~7.0 |
+| 2 | tds-e80-s2, bilstm-e80-s2, unilstm-e80-s2 | third seed | ~7.0 |
+| 3 | xfmr-lr3e-4-e80-s0 | tuned Transformer (below) | ~2.4 |
+| 4 | Stage 2, one direction, 3 runs on the best model by mean val CER (code not built yet) | required (b)-(f) part | ~6.6 |
+|   | **total** | | **~23.5** |
+|   | reserve (about one rerun) | | ~1.5 |
+
+Seed 1 of all three models runs before seed 2, so a budget shortfall still leaves two seeds of each. Stage 2 must stay in the plan: the handout requires at least one of (b)-(f). With three runs, the sampling-rate direction (1000 / 500 / 250 Hz, with the 2000 Hz point already given by Stage 1) gives a complete curve; a channel ablation would have to drop to three of its seven configs (left-only, right-only, 8-even). Recommendation: sampling rate. Channel ablation only if time is freed (e.g. L4 access or mixed precision).
+
+Error bars this gives: mean +- std over 3 seeds of val and test CER for TDS, BiLSTM and UniLSTM; on top of that, a paired bootstrap over test utterances for each pair of runs, which gives test-set uncertainty and is the basis for "A beats B" statements.
+
+## Tuned Transformer run (one run, chosen on val only)
+
+Question: did the Transformer lose on architecture or on the shared optimisation schedule?
+
+Evidence that the schedule is the issue: 15 epochs at peak lr 1e-3 (epochs 10-25) with blank-only output, then steady improvement until epoch 80. A long blank plateau under CTC is a known optimisation failure, and Adam at a peak of 1e-3 is often too high for attention models trained from scratch.
+
+Run: `xfmr-lr3e-4-e80-s0`, peak lr 3e-4, everything else unchanged (warmup 10 epochs, cosine to 80, same data, augmentation, seed, model). One change only, so any difference is the learning rate.
+
+Decision rule, val only: the Transformer configuration with the lower best val CER of the two (1e-3 or 3e-4) is reported as "Transformer (lr tuned on val)" in a separately labelled row; the untuned row stays in the table. Interpretation: if the tuned run comes within seed noise of the RNNs/TDS, the earlier gap was the schedule; if it stays well behind, it is the architecture at this data size (about 4 h of training data). Caveat for the write-up: the Transformer then had two tries at the learning rate and the other models one, so a tuned Transformer that only matches them does not show it is better.
+
+Before launching, check `curves('xfmr-e80-s0')`: if train loss also sat flat at the blank level during epochs 10-25, it is an optimisation plateau, which supports this run. If train loss fell while val CER stayed at 100%, the problem is elsewhere (decoding of a model that emits few non-blank frames) and lr is the wrong knob.
+
 ## Run table
 
 ### Stage 0 + Stage 1: Architecture comparison
@@ -147,23 +206,24 @@ For best model and TDS baseline, on test set:
 - Left-hand vs right-hand character CER
 - Special key behavior (space, backspace, shift, enter)
 
+### Analysis item: windowed vs full-session test decoding of RNNs
+
+Seed-0 gaps (full - windowed test CER): TDS 0.00 (identical by construction), BiLSTM +0.67, BiGRU +2.11, CNN+BiLSTM -0.80, UniLSTM -0.59. With one seed, the signs are mixed: the two plain bidirectional RNNs get worse on the whole session, the unidirectional LSTM and the hybrid get better.
+
+Two mechanisms pull in opposite directions, and they should be separated, not averaged:
+1. Length extrapolation. All models are trained on 5 s windows. On the full session an RNN carries its state over 18.8 minutes (140,757 steps), 225 times longer than any training sequence; a bidirectional model also runs its backward pass from the end of the session. Hidden state drifting into regimes never seen in training would make full-session decoding worse, more so for bidirectional models.
+2. Window-edge context loss. In windowed decoding every window restarts from zero state with only 124 frames (1 s) of context before its first emission and none after its last. Models that use long context (especially the unidirectional LSTM, which can only look back) lose information at every window start; full-session decoding removes those edges.
+
+Analysis, from saved predictions (`test_predictions.npz`: target text, predicted text and per-frame argmax for both modes; no training needed):
+- Gap with error bars: the per-seed gap for TDS, BiLSTM and UniLSTM (3 seeds), plus a paired bootstrap over test utterances within each run.
+- Edge effect: windowed-mode error rate as a function of position inside the 498-frame emitting part of a window (first and last 0.5 s vs the middle). Mechanism 2 predicts more errors near window starts, most for UniLSTM.
+- Drift: full-session error rate against time into the session (e.g. per 1-minute segment), compared with windowed mode on the same segments. Mechanism 1 predicts a full-session excess that grows with time or appears early in the backward direction.
+- Where errors differ: substitutions vs deletions vs insertions for the two modes.
+The CNN+BiLSTM fits neither mechanism cleanly (bidirectional, yet better on full sessions); if this holds across the analysis, say so rather than forcing it into one story.
+
 ## Budget summary
 
-Updated 2026-11-17 from the measured TDS timing. Ablation rows use the more expensive case (best model is an RNN).
-
-| Item                                        | Runs | Units (est.) |
-|---------------------------------------------|------|--------------|
-| Spent: tds-s0 (40 ep, ~20 min, estimated)   | 1    | ~0.6         |
-| Spent: tds-e80-s0 (40.6 min, measured)      | 1    | 1.15         |
-| Stage 1 remaining: 17 runs at 80 epochs     | 17   | ~25.9        |
-| Stage 2c: Channel ablation                  | 7    | ~11.9        |
-| Stage 2e: Sampling rate                     | 3    | ~5.1         |
-| Overhead (session start, data copy, idle)   | --   | ~5.0         |
-| **Planned total**                           | **29** | **~50**    |
-| Reserve for reruns/debugging                |      | ~50          |
-| **Budget cap**                              |      | **100**      |
-
-Doubling the epochs did not raise the planned total much because the measured time per epoch is about half the first estimate. The largest uncertainty is the speed of the RNNs and the real units/h of the L4; if the RNNs turn out 2x slower than estimated, Stage 1 grows by about 15 units and still fits.
+Colab units (L4) were the budget until 2026-11-19; the remaining budget is now about 25 T4 GPU-hours, planned in "T4 plan" above. Spent so far: tds-s0 (40 epochs), tds-e80-s0, the crashed bilstm-s0, and seed 0 of all six models at 80 epochs (L4 and T4).
 
 ## Timeline
 

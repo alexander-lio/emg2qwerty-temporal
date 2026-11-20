@@ -1,6 +1,6 @@
 # HANDOFF (read this first)
 
-State as of 2026-11-17. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
+State as of 2026-11-19. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
 
 ## Layout (verified)
 
@@ -61,11 +61,21 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 - Not yet verified on GPU: the cuDNN error cannot be reproduced on the Mac, and the native-kernel GPU time is unknown. On CPU the full-session BiLSTM forward was estimated at ~6 s and the whole full-session pass (forward + CTC loss + greedy decode) took 14-17 s. If the L4 estimate comes out above 300 s, the pass is skipped and results.json says so: then report full-session CER for TDS only and state why.
 - Rerun after a crash: tested locally by deleting results.json from a finished smoke run. The rerun resumes from `last.ckpt` at the final epoch, trains nothing (0 s), then validates and tests. So `run('bilstm-e80-s0')` in Colab now just finishes the test pass. If the best checkpoint path in the callback state is missing, train.py falls back to the single non-`last` checkpoint in the folder.
 
+## Seed 0 of all six done; move to T4 (2026-11-19)
+
+- Seed-0 val / test windowed / test full: tds 18.92/20.55/20.55, bilstm 17.59/20.51/21.18, bigru 18.61/19.65/21.76, cnn-rnn 18.56/20.40/19.60, unilstm 20.98/23.02/22.43, xfmr 23.81/25.65/skipped. Table and reading in PLAN.md ("Stage 1 seed-0 results").
+- Remaining compute: about 25 T4 GPU-hours. T4 epochs take ~105 s (TDS) vs ~30 s on L4.
+- `--num_workers` now defaults to the CPU count (max 8); the T4 runtime has 2. Profiling (`scripts/profile_step.py`, on the Mac) says data loading is far from the bottleneck: the T4 is most likely GPU-bound. To confirm on the T4, run the profiler cell in the notebook once.
+- New: `--lr` (peak lr; recorded in config.json only when not 1e-3, so old runs still resume), run names `<enc>[-lr<x>]-e80-s<seed>`, `--retest` (validation + test only on a finished run; old results kept as results.prev.json), and `test_predictions.npz` per run (target text, predicted text, per-frame argmax, for windowed and full-session decoding). All tested locally on smoke runs.
+- Plan (PLAN.md "T4 plan"): retest the 6 seed-0 runs for predictions; seeds 1-2 only for TDS, BiLSTM, UniLSTM (seed 1 of all three first); one tuned Transformer `xfmr-lr3e-4-e80-s0` (peak lr 3e-4, one change, chosen on val against the 1e-3 run); then Stage 2 with three runs. About 23.5 of 25 hours.
+- Windowed vs full-session gap for the RNNs is now an analysis item in PLAN.md (two competing mechanisms and how to test them from the saved predictions).
+
 ## Next steps, in order
 
-1. In Colab, `run('bilstm-e80-s0')` to finish its test pass (no retraining), check `test_full` in its results.json, then continue the Stage 1 queue cell in `notebooks/colab_run.ipynb` (one seed of each model first, then seeds 1 and 2). After the first seed of each model: record minutes per run, replace the estimates in PLAN.md, and compare `test/CER` with `test_full/CER` for the RNNs.
-2. Fill in the full-session test CER of `tds-s0` in PLAN.md from its results.json.
-3. Not built yet: `runs.csv` generator, `scripts/make_tables.py`, `scripts/make_figures.py`, bootstrap/paired test CIs, saving test predictions for the error analysis, Stage 2 code (channel mask, decimation), report.
+1. In Colab: rerun the clone and run-helper cells, run the profiler cell once (paste its output to Claude), then the seed-0 retest cell, then the T4 RUN_QUEUE cell.
+2. Before the tuned Transformer runs: look at `curves('xfmr-e80-s0')` (see PLAN.md: was train loss flat during the blank plateau?).
+3. Build while the queue runs: Stage 2 sampling-rate code (decimation + n_fft/hop per rate, plus a matched SpecAugment frequency mask or a note), the analysis scripts (runs.csv, mean +- std tables, paired bootstrap, windowed vs full-session analysis from test_predictions.npz), then the report.
+4. Decision for Alexander: Stage 2 direction with three runs (recommended: sampling rate; channel ablation only if time is freed).
 
 ## Open questions / issues
 

@@ -20,6 +20,7 @@ already exists the run is finished and the script exits without doing anything.
 import argparse
 import faulthandler
 import json
+import os
 import subprocess
 import sys
 import time
@@ -186,6 +187,21 @@ def git_commit_hash() -> str:
         return "unknown"
 
 
+def default_num_workers() -> int:
+    """DataLoader workers: one per CPU the process may use, at most 8.
+
+    Colab's T4 runtime has 2 CPUs; asking for more workers than CPUs makes
+    them compete with the main process (which also runs the per-batch greedy
+    decode) and PyTorch warns about it. The main process needs a CPU too, but
+    workers spend part of their time waiting on HDF5 reads, so one worker per
+    CPU measured best (scripts/profile_step.py)."""
+    try:
+        n = len(os.sched_getaffinity(0))  # respects container CPU limits (Linux)
+    except AttributeError:
+        n = os.cpu_count() or 1
+    return max(1, min(n, 8))
+
+
 def load_session_list(config_path: Path) -> dict:
     """Load train/val/test session lists from single_user.yaml."""
     with open(config_path) as f:
@@ -278,8 +294,11 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max_epochs", type=int, default=40)
     parser.add_argument("--warmup_epochs", type=int, default=10)
+    parser.add_argument("--lr", type=float, default=1e-3,
+                        help="peak learning rate of the warmup + cosine schedule")
     parser.add_argument("--batch_size", type=int, default=32)
-    parser.add_argument("--num_workers", type=int, default=4)
+    parser.add_argument("--num_workers", type=int, default=None,
+                        help="DataLoader workers (default: one per CPU, max 8)")
     parser.add_argument("--data_root", type=str, default="data/89335547")
     parser.add_argument("--output_dir", type=str, default=None)
     parser.add_argument("--config_path", type=str,
@@ -288,10 +307,16 @@ def main():
     parser.add_argument("--test_full_budget_s", type=float, default=300.0,
                         help="skip the full-session test pass of an RNN if its "
                              "estimated time exceeds this (windowed test always runs)")
+    parser.add_argument("--retest", action="store_true",
+                        help="rerun validation and test of a finished run (e.g. to "
+                             "write test_predictions.npz); no training. The old "
+                             "results.json is kept as results.prev.json")
     parser.add_argument("--smoke", action="store_true",
                         help="CPU smoke test: 2 train sessions, 2 epochs "
                              "(1 warmup), batch_size=4")
     args = parser.parse_args()
+    if args.num_workers is None:
+        args.num_workers = default_num_workers()
 
     # Smoke test overrides. Epoch 0 is warmup (lr starts at 1e-8, so nothing
     # is learned); epoch 1 runs at a real lr so the loss should visibly drop.
@@ -349,7 +374,7 @@ def main():
     # Optimizer/scheduler/decoder configs, instantiated by Hydra in the module
     optimizer_cfg = OmegaConf.create({
         "_target_": "torch.optim.Adam",
-        "lr": 1e-3,
+        "lr": args.lr,
     })
     lr_scheduler_cfg = OmegaConf.create({
         "scheduler": {
@@ -392,12 +417,20 @@ def main():
         "train_sessions": len(session_splits["train"]),
         "smoke": args.smoke,
     }
+    # The peak lr is only recorded when it differs from the default 1e-3, so
+    # configs of runs made before --lr existed still match and can resume.
+    if args.lr != 1e-3:
+        run_config["lr"] = args.lr
     config_file = output_dir / "config.json"
     last_ckpt = output_dir / "checkpoints" / "last.ckpt"
     resume_from = None
     if (output_dir / "results.json").exists():
-        print(f"{output_dir} already has results.json: run is finished, nothing to do.")
-        return
+        if not args.retest:
+            print(f"{output_dir} already has results.json: run is finished, nothing to do.")
+            return
+        print(f"--retest: {output_dir} is finished; validation and test only.")
+    elif args.retest:
+        raise SystemExit(f"--retest needs a finished run, but {output_dir} has no results.json")
     if last_ckpt.exists():
         with open(config_file) as f:
             saved = json.load(f)
@@ -494,6 +527,13 @@ def main():
         "val_metrics": val_results[0] if val_results else {},
         "test_metrics": test_results[0] if test_results else {},
     }
+    if args.retest:
+        (output_dir / "results.json").replace(output_dir / "results.prev.json")
+    np.savez_compressed(
+        output_dir / "test_predictions.npz",
+        **{f"{phase}__{key}": np.asarray(val)
+           for phase, out in module.test_outputs.items() for key, val in out.items()},
+    )
     with open(output_dir / "results.json", "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nResults saved to {output_dir / 'results.json'}")
