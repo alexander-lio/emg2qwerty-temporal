@@ -75,7 +75,7 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 
 ## Stage 1 done; retest fix, Stage 2 code, analysis script (2026-11-20)
 
-- Stage 1 results (Alexander's numbers, table with mean ± sd in PLAN.md "Stage 1 results, all seeds"): test windowed TDS 21.14 ± 0.62, BiLSTM 19.84 ± 0.94, UniLSTM 22.64 ± 0.47 (3 seeds each); BiGRU 19.65, CNN+BiLSTM 20.14, Transformer 25.49 (2 seeds). BiLSTM beats UniLSTM by 2.5-3.4 points on every seed. BiLSTM full session 21.18 / 29.63 / 16.90: seed 1 collapses on the full session.
+- Stage 1 results (Alexander's numbers, table with mean ± sd in PLAN.md "Stage 1 results, all seeds"): test windowed TDS 21.14 ± 0.62, BiLSTM 19.84 ± 0.94, UniLSTM 22.64 ± 0.47 (3 seeds each); BiGRU 19.65, CNN+BiLSTM 20.14, Transformer 25.49 (2 seeds). Val CER for all seeds is in PLAN.md. BiLSTM beats UniLSTM by 2.5-3.4 points on every seed. BiLSTM full session 21.18 / 29.63 / 16.90: seed 1 collapses on the full session.
 - `xfmr-lr3e-4-e80-s0`: val 62.43, test 64.02, blank until about epoch 26. The lr hypothesis is rejected; the Transformer row stays at lr 1e-3 (val rule). Written up in PLAN.md.
 - **--retest fixed.** It used to go through `trainer.fit` from last.ckpt and relied on Lightning seeing the run as complete; it also needed results.json and the exact config. Now `--retest` never builds a fit loop: it finds the best-val checkpoint (file name from the ModelCheckpoint state stored in last.ckpt, looked up in the run's own checkpoints/ folder; fallback: the only non-last checkpoint), loads it with `EMGModule.load_from_checkpoint`, and runs `trainer.validate` + `trainer.test` on a Trainer with no logger and no checkpointing. It works on runs without results.json (crashed in test), keeps the old results.json as results.prev.json and keeps its training fields, takes the sampling rate from the run's config.json, and exits cleanly with "nothing to do (skipped)" if there is no best checkpoint or no folder.
 - **summary() 'peak lr' showed 0.0**: `.round(2)` rounded 0.001 to 0.0. Now the column is text (`1e-03` -> `0.001`, `0.0003`); new column 'EMG Hz'.
@@ -88,7 +88,7 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 
 1. After the push: in Colab rerun the clone and run-helper cells, then the "runs without test predictions" cell (every analysed run needs test_predictions.npz), then the Stage 2 queue (about 14 T4 hours for six runs).
 2. Run the analysis cell (section 4) once predictions exist for the Stage 1 runs; copy the output folder into `report/` and commit it. Check the 'recomputed' column of the runs table equals the logged test CER.
-3. Copy the missing val CERs (UniLSTM s1-s2, BiGRU/CNN+BiLSTM/Transformer s1) from `summary()` into PLAN.md's Stage 1 table.
+3. Optional, queued after Stage 2: bigru-e80-s2, cnn-rnn-e80-s2, xfmr-e80-s2 (third seeds; about 7 T4 hours). Rerun the analysis cell when they finish.
 4. Then the report.
 
 ## Open questions / issues

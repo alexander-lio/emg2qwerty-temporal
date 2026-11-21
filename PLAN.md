@@ -34,22 +34,23 @@ greedy CTC decoding. Checkpoint selected by best val/CER. Run names are
 
 ## Stage 1 results, all seeds (2026-11-20)
 
-80 epochs, peak lr 1e-3, best-val-CER checkpoint, greedy decoding. Test CER windowed is the headline. Mean ± sd over seeds (sd with ddof=1). Val CER for UniLSTM seeds 1-2 and for the one-or-two-seed models other than seed 0 still to be copied from results.json (`summary()`).
+80 epochs, peak lr 1e-3, best-val-CER checkpoint, greedy decoding. Test CER windowed is the headline. Mean ± sd over seeds (sd with ddof=1). Val CER per seed: BiLSTM 17.59 / 18.19 / 17.61, TDS 18.92 / 19.41 / 18.83, UniLSTM 20.98 / 21.25 / 21.47, BiGRU 18.61 / 19.05, CNN+BiLSTM 18.56 / 17.21, Transformer 23.81 / 24.70.
 
 | Model       | Seeds | Val CER          | Test CER windowed (per seed)              | Mean ± sd     | Test CER full session (per seed)     |
 |-------------|-------|------------------|-------------------------------------------|---------------|--------------------------------------|
 | BiLSTM      | 3     | 17.80 ± 0.34     | 20.51, 20.25, 18.76                       | 19.84 ± 0.94  | 21.18, 29.63, 16.90                  |
-| BiGRU       | 2     | 18.61 (s0)       | 19.65, 19.65                              | 19.65 ± 0.00  | 21.76 (s0)                           |
-| CNN+BiLSTM  | 2     | 18.56 (s0)       | 20.40, 19.88                              | 20.14 ± 0.37  | 19.60 (s0)                           |
+| BiGRU       | 2     | 18.83 ± 0.31     | 19.65, 19.65                              | 19.65 ± 0.00  | 21.76 (s0)                           |
+| CNN+BiLSTM  | 2     | 17.89 ± 0.95     | 20.40, 19.88                              | 20.14 ± 0.37  | 19.60 (s0)                           |
 | TDS         | 3     | 19.05 ± 0.31     | 20.55, 21.79, 21.09                       | 21.14 ± 0.62  | = windowed (all 3)                   |
-| UniLSTM     | 3     | 20.98 (s0)       | 23.02, 22.78, 22.11                       | 22.64 ± 0.47  | 22.43 (s0)                           |
-| Transformer | 2     | 23.81 (s0)       | 25.65, 25.33                              | 25.49 ± 0.23  | skipped (O(T^2))                     |
+| UniLSTM     | 3     | 21.23 ± 0.25     | 23.02, 22.78, 22.11                       | 22.64 ± 0.47  | 22.43 (s0)                           |
+| Transformer | 2     | 24.26 ± 0.63     | 25.65, 25.33                              | 25.49 ± 0.23  | skipped (O(T^2))                     |
 
 Same-seed differences in test CER (windowed):
 - BiLSTM - UniLSTM: -2.51, -2.53, -3.35. Every seed, about 2.8 points: future context is worth something, and this is the most solid claim so far.
 - BiLSTM - TDS: -0.04, -1.54, -2.33. Mean -1.3, but one seed is a tie; the paired bootstrap (`scripts/analyze.py`) decides whether to call it.
 - TDS - UniLSTM: -2.47, -0.99, -1.02. A fixed 1 s causal window beats an LSTM with unbounded past, at least under windowed decoding, which restarts the LSTM state every 4 s (see the windowed vs full-session analysis item: UniLSTM's full-session CER for seed 0 was 0.6 lower).
-- BiGRU and CNN+BiLSTM sit inside the BiLSTM-TDS range; no separate claims (one or two seeds).
+- BiGRU and CNN+BiLSTM sit inside the BiLSTM-TDS range on test; no separate claims (two seeds). CNN+BiLSTM seed 1 has the lowest val CER of any run (17.21) but a test CER of 19.88, and its two seeds differ by 1.35 on val: one more reason not to rank models on single val numbers.
+- Val and test agree on the ordering of the three key models: BiLSTM (17.80) < TDS (19.05) < UniLSTM (21.23) on val, the same order on test.
 - Full session vs windowed for BiLSTM: +0.67, +9.38, -1.86. The seed-1 jump to 29.63 is the strongest evidence yet for length-extrapolation failure of a bidirectional RNN on an 18.8-minute sequence; the analysis item below tests it.
 
 ## Stage 1 seed-0 results (2026-11-19)
@@ -81,7 +82,7 @@ On T4 a TDS training epoch takes about 105 s (120 steps of batch 32, so about 0.
 
 ## T4 plan: trimmed seeds (about 25 T4 GPU-hours left, 2026-11-19)
 
-Status 2026-11-20: priorities 1-3 done (plus bigru, cnn-rnn and xfmr seed 1). Priority 0 is replaced by the generic "runs without test predictions" cell (any run missing `test_predictions.npz`). Stage 2 is now sampling rate for TDS and BiLSTM, 6 runs (below).
+Status 2026-11-20: priorities 1-3 done (plus bigru, cnn-rnn and xfmr seed 1). Optional third seeds bigru-e80-s2, cnn-rnn-e80-s2, xfmr-e80-s2 are queued after the six Stage 2 runs (about 7 more T4 hours); they give every Stage 1 model three seeds if the budget allows. Priority 0 is replaced by the generic "runs without test predictions" cell (any run missing `test_predictions.npz`). Stage 2 is now sampling rate for TDS and BiLSTM, 6 runs (below).
 
 Time per 80-epoch run on T4 (assumed from the measured 105 s/epoch for TDS and the measured L4 ratios; validation and test add a few minutes): TDS about 2.4 h, BiLSTM about 2.0-2.4 h, UniLSTM about 2.4 h, Transformer about 2.4 h.
 
