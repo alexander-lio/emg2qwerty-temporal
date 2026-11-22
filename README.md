@@ -73,7 +73,9 @@ python scripts/train.py --encoder bilstm --seed 0 --max_epochs 80 \
 python scripts/train.py --encoder bilstm --seed 0 --max_epochs 80 --sample_rate_hz 500 \
     --data_root data/89335547 --output_dir logs/bilstm-sr500-e80-s0
 
-# Validation + test only, from the best checkpoint of an existing run (no training)
+# Validation + test only, from the best checkpoint of an existing run (no training).
+# Refuses a folder with more than one candidate checkpoint (a restarted run);
+# skips runs marked NO_PREDICTIONS.txt.
 python scripts/train.py --encoder bilstm --retest --output_dir logs/bilstm-e80-s0
 
 # Error analysis over all runs in a folder

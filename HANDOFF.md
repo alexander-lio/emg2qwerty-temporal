@@ -1,6 +1,6 @@
 # HANDOFF (read this first)
 
-State as of 2026-11-20. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
+State as of 2026-11-21. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
 
 ## Layout (verified)
 
@@ -84,11 +84,28 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 - **scripts/analyze.py**: S/D/I (deletion = missed target character; the course metric swaps the names), top confusions + QWERTY-neighbour rate vs chance, left vs right hand, paired bootstrap over the 153 test utterances (BiLSTM vs TDS, BiLSTM vs UniLSTM; utterance-only and seeds+utterances intervals), windowed vs full-session gap with a paired bootstrap, error rate by position in the decoding window and by minute into the session. Needs numpy, Levenshtein, PyYAML and the course package; matplotlib optional (figures). Tested on synthetic runs with planted patterns (all recovered). Not yet run on real predictions.
 - **CPU smoke tests (2026-11-20, `logs/_smoke/srtest.log`)**: TDS at 250 Hz (4,949,251 params, 344,064 fewer than at 2 kHz, all in the MLP's first layer; train loss 121 -> 3.4) and BiLSTM at 1000 Hz (3,938,723 params; 105 -> 3.3) run end to end, including the full-session test. Every rate gives 622 frames per training window. Retest checks: retest of the 1000 Hz run without `--sample_rate_hz` takes 1000 from config.json, last.ckpt untouched, training time kept; folder without checkpoints and missing folder -> "nothing to do (skipped)", exit 0; old-style 2 kHz run (no sample_rate key) retests fine; run with a best checkpoint but no results.json retests and writes it. `tests/check_encoders.py` not rerun (encoders unchanged).
 
+## Stage 2 and third seeds done; bigru-e80-s0 broken by a retest (2026-11-21)
+
+- All training is done. Sampling rate, seed 0, windowed test: TDS 20.55 / 20.40 / 21.87 / 24.21 at 2000 / 1000 / 500 / 250 Hz (full = windowed); BiLSTM 20.51 / 18.02 / 19.04 / 22.09 (full session 21.18 / 25.42 / 23.23 / 21.96). Third seeds: bigru-e80-s2 20.60, cnn-rnn-e80-s2 20.75, xfmr-e80-s2 25.78. Tables and reading in PLAN.md (Stage 1 table, "Stage 2e"). The val CERs of these nine runs were not passed on yet: fill them in from summary().
+- **bigru-e80-s0 broke.** It was the run that once restarted training by accident in its own folder, so `checkpoints/` held the original best checkpoint plus the restart's `epoch=1` checkpoint and a `last.ckpt` whose ModelCheckpoint state names `epoch=1` as best. The "runs without test predictions" retest trusted last.ckpt and wrote val/test CER 100 (best epoch 1). The original results (18.61 / 19.65 / 21.76) are in results.prev.json, which also names the original best checkpoint.
+- **Repair cell** (notebook, before section 4). It lists checkpoints/ (epoch, step, stored best val CER, mtime) and checks results.prev.json says val 18.61. Then:
+  - If the original checkpoint is there and the other files are the restart's (epoch ≤ 1, last.ckpt older than the original best epoch): backs up results.prev.json as results.orig.json, moves the bad results.json/npz aside as `*.bad.*`, restores results.prev.json as results.json (so the retest keeps the original training fields), deletes the epoch=1 checkpoint and last.ckpt, retests, and checks val/test/full against 18.61 / 19.65 / 21.76.
+  - If the original checkpoint is gone: restores results.prev.json, moves the bad npz aside and writes `NO_PREDICTIONS.txt`.
+  - Either way, the restart's `csv/version_N` is renamed `restart_version_N` so curves() shows the original run.
+  - Tested locally on a simulated folder (both branches).
+- **Guards so this cannot repeat:**
+  - `--retest` refuses when checkpoints/ holds other checkpoints besides last.ckpt and the named best one (save_top_k=1 leaves exactly one per run).
+  - It skips runs with `NO_PREDICTIONS.txt`.
+  - It never overwrites an earlier backup: results.prev.json, then results.prev1.json, and so on.
+  - Tested locally.
+- **Left out of summary(), missing_predictions() and analyze.py:** `bilstm-s0` (pre-rename duplicate of bilstm-e80-s0; `IGNORE_RUNS` in the notebook and in analyze.py, `--ignore` for more) and any run with `NO_PREDICTIONS.txt`. analyze.py prints them and lists them at the top of analysis.md. summary() has a new 'predictions' column (yes / missing / no (checkpoint lost)).
+- The notebook's analysis cell adds the pairs bilstm-sr1000-e80:bilstm-e80, bilstm-sr250-e80:bilstm-e80 and tds-sr250-e80:tds-e80. These are single-seed groups (checked on synthetic runs: tables work, sd blank).
+
 ## Next steps, in order
 
-1. After the push: in Colab rerun the clone and run-helper cells, then the "runs without test predictions" cell (every analysed run needs test_predictions.npz), then the Stage 2 queue (about 14 T4 hours for six runs).
-2. Run the analysis cell (section 4) once predictions exist for the Stage 1 runs; copy the output folder into `report/` and commit it. Check the 'recomputed' column of the runs table equals the logged test CER.
-3. Optional, queued after Stage 2: bigru-e80-s2, cnn-rnn-e80-s2, xfmr-e80-s2 (third seeds; about 7 T4 hours). Rerun the analysis cell when they finish.
+1. In Colab: pull, rerun the setup and run-helper cells, then run the bigru-e80-s0 repair cell. Check that it prints OK for val/test/full (or that it took the "checkpoint gone" branch).
+2. Run the analysis cell (section 4). Check the 'recomputed' column of the runs table equals the logged test CER, and that "left out" lists bilstm-s0 (and bigru-e80-s0 only if its checkpoint was gone). Copy the output folder into `report/` and commit it.
+3. Fill in the val CERs of the six sampling-rate runs and the three s2 runs in PLAN.md.
 4. Then the report.
 
 ## Open questions / issues

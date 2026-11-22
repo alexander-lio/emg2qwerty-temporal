@@ -22,9 +22,14 @@ already exists the run is finished and the script exits without doing anything.
 
 --retest: no training at all. Loads the best-val-CER checkpoint of an existing
 run directly, reruns validation + test, and writes results.json and
-test_predictions.npz (an older results.json is kept as results.prev.json).
+test_predictions.npz (an older results.json is kept as results.prev.json, or
+results.prev1.json, ... if that name is taken).
 The data front end (sampling rate) is taken from the run's config.json.
-Exits cleanly, doing nothing, if the run has no best checkpoint.
+Exits cleanly, doing nothing, if the run has no best checkpoint or a
+NO_PREDICTIONS.txt marker (its original best checkpoint is lost). Refuses if
+checkpoints/ holds other checkpoints besides last.ckpt and the best one: that
+happens when a run was restarted in the same folder, and then last.ckpt (which
+names the best checkpoint) may belong to the restart, not the original run.
 """
 
 import argparse
@@ -305,6 +310,11 @@ def build_datasets(
     return train_dataset, val_dataset, test_dataset
 
 
+# A run folder with this file has no valid predictions (e.g. its original best
+# checkpoint was lost); the file holds the reason. --retest and analyze.py skip it.
+NO_PREDICTIONS_MARKER = "NO_PREDICTIONS.txt"
+
+
 def find_best_checkpoint(output_dir: Path) -> tuple[str | None, float | None]:
     """Best-val-CER checkpoint of a run and its val CER, or (None, None).
 
@@ -386,10 +396,23 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
 def retest(args, output_dir: Path) -> None:
     """--retest: validation + test of the best checkpoint of an existing run.
     Never builds an optimizer or calls trainer.fit, so it cannot train."""
+    marker = output_dir / NO_PREDICTIONS_MARKER
+    if marker.exists():
+        print(f"--retest: {output_dir} is marked as having no predictions "
+              f"({marker.read_text().strip()}); nothing to do (skipped).")
+        return
     best_path, best_score = find_best_checkpoint(output_dir)
     if best_path is None:
         print(f"--retest: {output_dir} has no best checkpoint; nothing to do (skipped).")
         return
+    others = sorted(p.name for p in (output_dir / "checkpoints").glob("*.ckpt")
+                    if p.name not in ("last.ckpt", Path(best_path).name))
+    if others:
+        raise SystemExit(
+            f"--retest: {output_dir}: last.ckpt names {Path(best_path).name} as the best checkpoint, "
+            f"but the folder also holds {others}. With save_top_k=1 a single run leaves one; "
+            f"this folder probably holds a restarted run, and last.ckpt may belong to the restart. "
+            f"Remove the wrong checkpoints (and last.ckpt if it is the restart's) first.")
     config_file = output_dir / "config.json"
     saved = json.load(open(config_file)) if config_file.exists() else {}
     if saved.get("encoder", args.encoder) != args.encoder:
@@ -399,9 +422,12 @@ def retest(args, output_dir: Path) -> None:
     args.sample_rate_hz = saved.get("sample_rate_hz", 2000)
     old_file = output_dir / "results.json"
     old = json.load(open(old_file)) if old_file.exists() else {}
+    prev_file, i = output_dir / "results.prev.json", 1
+    while prev_file.exists():   # never overwrite an earlier backup
+        prev_file, i = output_dir / f"results.prev{i}.json", i + 1
     print(f"--retest: {output_dir}: loading {Path(best_path).name} "
           f"(val CER at save time: {best_score if best_score is None else round(best_score, 2)}); "
-          f"no training. {'Old results.json kept as results.prev.json.' if old else 'No results.json yet.'}")
+          f"no training. {f'Old results.json kept as {prev_file.name}.' if old else 'No results.json yet.'}")
 
     pl.seed_everything(saved.get("seed", args.seed), workers=True)
     session_splits = load_session_list(Path(args.config_path))
@@ -429,7 +455,7 @@ def retest(args, output_dir: Path) -> None:
                          "git_commit": git_commit_hash(),
                          "best_val_CER_at_save": best_score}
     if old:
-        old_file.replace(output_dir / "results.prev.json")
+        old_file.replace(prev_file)
     evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loader, results)
 
 
