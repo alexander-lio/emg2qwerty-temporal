@@ -61,6 +61,29 @@ Analyses
                         npz; runs retested with that mode only), with a paired
                         bootstrap; its curve is added to the window-position
                         table and figure.
+  8. boundary           why symmetric decoding raises the error rate at the
+                        start of each window. window_position_sdi: the
+                        window-position table split into sub / del / ins,
+                        same runs in every decoding row. boundary_repeats:
+                        the same character emitted on both sides of a window
+                        boundary within a few frames (one keystroke emitted by
+                        window k and again by window k+1), per 100 boundaries,
+                        with full-session decoding as the base rate of genuine
+                        double letters there. boundary_rule: the boundary rule
+                        (below) applied to the symmetric decoding, on val
+                        (val_predictions.npz) and test.
+
+Boundary rule (test-time post-processing, no training): in the greedy output,
+if label j equals label j-1, the two were emitted by adjacent windows, and
+they are at most BOUNDARY_GAP_FRAMES apart, drop label j (window k keeps its
+copy, window k+1's copy is dropped). Each window already emits only its own
+498 frames, so "keep window k's emissions up to the boundary" is the current
+layout; the rule removes the second emission of a keystroke both windows saw.
+It cannot tell a duplicate from a genuine double letter typed within the gap;
+the full-session row of boundary_repeats measures how often that happens.
+The gap (12 frames = 96 ms) is fixed in advance, not tuned; the val sweep in
+boundary_rule shows how much it matters. Computed from the saved argmax, so
+it is exact (greedy decoding depends only on the argmax).
 
 Error positions. Every target character gets an emission index from its
 key-press time (emission e is stamped at input frame e + 124, frame f covers
@@ -87,6 +110,8 @@ import Levenshtein  # noqa: E402
 
 CONTEXT_FRAMES = 124      # EMGModule.CONTEXT_FRAMES
 WINDOW_EMIT_FRAMES = 498  # EMGModule.WINDOW_EMIT_FRAMES
+BOUNDARY_GAP_FRAMES = 12  # boundary rule (see docstring), fixed before running
+BOUNDARY_GAP_SWEEP = (4, 8, 12, 16, 25)  # val only, sensitivity
 HOP, N_FFT, RATE = 16, 64, 2000  # 2 kHz front end; frames are 125 Hz at every sampling rate
 FRAME_S = HOP / RATE
 
@@ -183,7 +208,7 @@ def phase_errors(target: str, pred: str, pred_frames: np.ndarray):
     sub = np.zeros(n, int)
     dele = np.zeros(n, int)
     ins = np.zeros(n, int)
-    ins_frames, ins_chars, pairs = [], [], []
+    ins_frames, ins_chars, ins_j, pairs = [], [], [], []
     for op, i, j in Levenshtein.editops(target, pred):
         if op == "replace":
             sub[i] = 1
@@ -194,8 +219,31 @@ def phase_errors(target: str, pred: str, pred_frames: np.ndarray):
             ins[min(i, n - 1)] += 1
             ins_frames.append(pred_frames[j])
             ins_chars.append(pred[j])
+            ins_j.append(j)
     return {"sub": sub, "del": dele, "ins": ins, "ins_frames": np.array(ins_frames, int),
-            "ins_chars": ins_chars, "pairs": pairs}
+            "ins_chars": ins_chars, "ins_j": np.array(ins_j, int), "pairs": pairs,
+            "pred_frames": np.asarray(pred_frames, int)}
+
+
+def boundary_repeats(labels: np.ndarray, frames: np.ndarray, max_gap: int, emit: int = WINDOW_EMIT_FRAMES):
+    """Indices j where labels[j] == labels[j-1], the two come from adjacent
+    windows (frames on both sides of a multiple of `emit`) and are at most
+    max_gap frames apart. For full-session decoding the same positions are
+    used, though nothing is cut there (base rate of genuine double letters)."""
+    if len(labels) < 2:
+        return np.zeros(0, int)
+    j = np.arange(1, len(labels))
+    same = labels[1:] == labels[:-1]
+    cross = frames[1:] // emit != frames[:-1] // emit
+    close = frames[1:] - frames[:-1] <= max_gap
+    return j[same & cross & close]
+
+
+def apply_boundary_rule(labels: np.ndarray, frames: np.ndarray, max_gap: int = BOUNDARY_GAP_FRAMES):
+    """The boundary rule: drop the second copy of a cross-boundary repeat."""
+    keep = np.ones(len(labels), bool)
+    keep[boundary_repeats(labels, frames, max_gap)] = False
+    return labels[keep], frames[keep]
 
 
 # Run folders left out of every table, with the reason.
@@ -205,7 +253,31 @@ IGNORE_RUNS = {
 NO_PREDICTIONS_MARKER = "NO_PREDICTIONS.txt"   # same name as in scripts/train.py
 # Decoding modes saved in test_predictions.npz (see src/lightning_module.py)
 PHASES = ("test", "test_sym", "test_full")
-PHASE_NAME = {"test": "windowed", "test_sym": "symmetric", "test_full": "full session"}
+# test_sym_rule: the boundary rule applied to test_sym (computed here, not saved)
+PHASES_ALL = ("test", "test_sym", "test_sym_rule", "test_full")
+PHASE_NAME = {"test": "windowed", "test_sym": "symmetric", "test_sym_rule": "symmetric + boundary rule",
+              "test_full": "full session", "val_win": "val windowed", "val_sym": "val symmetric",
+              "val_sym_rule": "val symmetric + boundary rule"}
+
+
+def val_phases(path: Path, blank: int, labels_to_str) -> dict:
+    """val_predictions.npz -> {mode: {"target", "labels", "frames"}} for
+    val_win and val_sym ({} if the file is missing)."""
+    if not path.exists():
+        return {}
+    npz = np.load(path)
+    out = {}
+    for mode in ("val_win", "val_sym"):
+        if f"{mode}__target_text" not in npz.files:
+            continue
+        labels, frames = greedy_frames(npz[f"{mode}__frame_argmax"], blank)
+        assert labels_to_str(labels) == str(npz[f"{mode}__pred_text"]), f"{path}/{mode}: argmax != pred_text"
+        out[mode] = {"target": str(npz[f"{mode}__target_text"]), "labels": labels, "frames": frames}
+    return out
+
+
+def cer(target: str, pred: str) -> float:
+    return 100 * Levenshtein.distance(target, pred) / len(target)
 
 
 def load_runs(runs_dir: Path, gt: dict, blank: int, labels_to_str, ignore: dict, skipped: list):
@@ -254,6 +326,13 @@ def load_runs(runs_dir: Path, gt: dict, blank: int, labels_to_str, ignore: dict,
             labels, frames = greedy_frames(npz[f"{phase}__frame_argmax"], blank)
             assert labels_to_str(labels) == pred, f"{d.name}/{phase}: frame argmax does not decode to pred_text"
             run["phases"][phase] = phase_errors(target, pred, frames)
+            run["phases"][phase]["labels"] = labels
+            if phase == "test_sym":
+                lr, fr = apply_boundary_rule(labels, frames)
+                run["phases"]["test_sym_rule"] = phase_errors(target, labels_to_str(lr), fr)
+                run["phases"]["test_sym_rule"]["labels"] = lr
+        run["val_phases"] = val_phases(d / "val_predictions.npz", blank, labels_to_str)
+        run["labels_to_str"] = labels_to_str
         if "test" in run["phases"]:
             runs.append(run)
         else:
@@ -463,14 +542,15 @@ def table_bootstrap(rep, groups, gt, pairs, B, seed):
               "interval also covers training-seed noise; with 2-3 seeds per group that part is coarse.")
 
 
-def position_bins(r_phase: dict, gt: dict, positions_of, edges):
-    """Errors and target characters per bin of positions_of(emission index)."""
+def position_bins(r_phase: dict, gt: dict, positions_of, edges, kinds=("sub", "del", "ins")):
+    """Errors (of the given kinds) and target characters per bin of
+    positions_of(emission index)."""
     pos_ref = positions_of(gt["emission"])
-    errs_ref = r_phase["sub"] + r_phase["del"]
+    errs_ref = sum(r_phase[k] for k in ("sub", "del") if k in kinds) + np.zeros(len(pos_ref))
     nb = len(edges) - 1
     which = np.clip(np.digitize(pos_ref, edges) - 1, 0, nb - 1)
     E = np.bincount(which, weights=errs_ref, minlength=nb)
-    if len(r_phase["ins_frames"]):
+    if "ins" in kinds and len(r_phase["ins_frames"]):
         wi = np.clip(np.digitize(positions_of(r_phase["ins_frames"]), edges) - 1, 0, nb - 1)
         E += np.bincount(wi, minlength=nb)
     Nn = np.bincount(which, minlength=nb)
@@ -530,7 +610,7 @@ def table_gap(rep, groups, gt, B, seed, plt):
     in_window = lambda e: np.asarray(e) % WINDOW_EMIT_FRAMES
     rows, curves = [], {}
     for g, rs in groups.items():
-        for phase in PHASES:
+        for phase in PHASES_ALL:
             rp = [r for r in rs if phase in r["phases"]]
             if not rp or (phase == "test" and not any(len(r["phases"]) > 1 for r in rs)):
                 continue  # windowed-only groups have no reference row: left out
@@ -548,9 +628,11 @@ def table_gap(rep, groups, gt, B, seed, plt):
               rows,
               "Errors per 100 target characters, pooled over seeds. Position = emission index mod 498 (window k "
               "emits frames 498k..498k+497 after 124 frames = 1 s of past context). Windowed: no future context "
-              "after the last emitted frame. Symmetric: the same windows with 1 s of future context. Full "
-              "session: no windows, the control. A windowed curve that rises at the right end and is flattened "
-              "by the symmetric mode means the model was missing future context there.")
+              "after the last emitted frame. Symmetric: the same windows with 1 s of future context. Symmetric + "
+              "boundary rule: see the boundary tables. Full session: no windows, the control. A windowed curve "
+              "that rises at the right end and is flattened by the symmetric mode means the model was missing "
+              "future context there. Rows of one group can pool different seeds (the 'seeds' column); "
+              "window_position_sdi compares the same runs in every row.")
 
     # Error rate by minute into the session
     edges_t = np.arange(0, gt["n_emissions"] + 60 / FRAME_S, 60 / FRAME_S)
@@ -600,7 +682,7 @@ def table_gap(rep, groups, gt, B, seed, plt):
     styles = {"test": dict(marker="o", ls="-"), "test_sym": dict(marker="^", ls="-."),
               "test_full": dict(marker="s", ls="--")}
     for ax, g in zip(axes[0], groups_plotted):
-        for phase in PHASES:
+        for phase in PHASES:   # the boundary-rule curve is in the table only
             if (g, phase) in curves:
                 ax.plot(centers_s, curves[(g, phase)], ms=3, label=PHASE_NAME[phase], **styles[phase])
         ax.set_title(g, fontsize=9)
@@ -626,6 +708,134 @@ def table_gap(rep, groups, gt, B, seed, plt):
     fig.savefig(rep.out / "figures" / "gap_session_time.png", dpi=150)
     plt.close(fig)
     rep.figure("Figures: `figures/gap_window_position.png`, `figures/gap_session_time.png`.")
+
+
+def table_boundary(rep, groups, gt, B, seed):
+    """Analysis 8: is the start-of-window rise under symmetric decoding made of
+    duplicated characters at the window boundary, and does the boundary rule
+    remove it? Only groups with symmetric predictions; within a group, only
+    the runs that have them, so every row compares the same checkpoints."""
+    sym_groups = {g: [r for r in rs if "test_sym" in r["phases"]] for g, rs in groups.items()}
+    sym_groups = {g: rs for g, rs in sym_groups.items() if rs}
+    if not sym_groups:
+        print("boundary tables: no run has test_sym predictions yet; skipped")
+        return
+    edges_w = np.arange(0, WINDOW_EMIT_FRAMES + 50, 50)
+    edges_w[-1] = WINDOW_EMIT_FRAMES
+    in_window = lambda e: np.asarray(e) % WINDOW_EMIT_FRAMES
+
+    # 1. window position split into sub / del / ins (same runs in every row)
+    rows = []
+    for g, rs in sym_groups.items():
+        phases = [ph for ph in PHASES_ALL if all(ph in r["phases"] for r in rs)]
+        for ph in phases:
+            for kind in ("sub", "del", "ins"):
+                E = Nn = 0
+                for r in rs:
+                    e, nn = position_bins(r["phases"][ph], gt, in_window, edges_w, kinds=(kind,))
+                    E, Nn = E + e, Nn + nn
+                rows.append([g, PHASE_NAME[ph], kind, len(rs)] + [f"{x:.1f}" for x in 100 * E / np.maximum(Nn, 1)])
+    rep.table("window_position_sdi", "Window position split into substitutions, deletions, insertions",
+              ["group", "decoding", "type", "seeds"]
+              + [f"{a * FRAME_S:.1f}-{b * FRAME_S:.1f} s" for a, b in zip(edges_w[:-1], edges_w[1:])],
+              rows,
+              "Errors of one type per 100 target characters in the bin, pooled over the runs that have symmetric "
+              "predictions (the same runs in every row of a group; the three types add up to the "
+              "window-position rate). Substitutions and deletions sit at their target character, insertions at "
+              "the frame of the extra character. Duplicate hypothesis: the symmetric rise in the first 0.4 s is "
+              "insertions, and the boundary rule removes it.")
+
+    # 2. cross-boundary repeats, by gap, per 100 boundaries
+    gap_edges = [(1, 4), (5, 8), (9, 12), (13, 25), (26, 50)]
+    n_bound = gt["n_emissions"] // WINDOW_EMIT_FRAMES
+    rows = []
+    for g, rs in sym_groups.items():
+        for ph in [ph for ph in PHASES_ALL if all(ph in r["phases"] for r in rs)]:
+            counts, n_ins, n_rule = np.zeros(len(gap_edges)), 0, 0
+            for r in rs:
+                e = r["phases"][ph]
+                labels, frames = e["labels"], e["pred_frames"]
+                j = boundary_repeats(labels, frames, 50)
+                gaps = frames[j] - frames[j - 1]
+                for k, (lo, hi) in enumerate(gap_edges):
+                    counts[k] += ((gaps >= lo) & (gaps <= hi)).sum()
+                jr = j[gaps <= BOUNDARY_GAP_FRAMES]
+                n_rule += len(jr)
+                ins = set(e["ins_j"].tolist())
+                n_ins += sum((x in ins) or (x - 1 in ins) for x in jr)
+            per = 100 / (n_bound * len(rs))
+            rows.append([g, PHASE_NAME[ph], len(rs), n_bound] + [c * per for c in counts]
+                        + [n_rule * per, 100 * n_ins / n_rule if n_rule else None])
+        # val session, if val_predictions.npz exists for all of the group's runs
+        if all(r["val_phases"] for r in rs):
+            for mode in ("val_win", "val_sym"):
+                counts, n_ins, n_rule, nb = np.zeros(len(gap_edges)), 0, 0, 0
+                for r in rs:
+                    v = r["val_phases"][mode]
+                    j = boundary_repeats(v["labels"], v["frames"], 50)
+                    gaps = v["frames"][j] - v["frames"][j - 1]
+                    for k, (lo, hi) in enumerate(gap_edges):
+                        counts[k] += ((gaps >= lo) & (gaps <= hi)).sum()
+                    jr = j[gaps <= BOUNDARY_GAP_FRAMES]
+                    n_rule += len(jr)
+                    pred = r["labels_to_str"](v["labels"])
+                    ins = {jj for op, _, jj in Levenshtein.editops(v["target"], pred) if op == "insert"}
+                    n_ins += sum((x in ins) or (x - 1 in ins) for x in jr)
+                    nb += max(int(v["frames"].max()) // WINDOW_EMIT_FRAMES if len(v["frames"]) else 0, 1)
+                per = 100 / nb
+                rows.append([g, PHASE_NAME[mode], len(rs), nb // len(rs)] + [c * per for c in counts]
+                            + [n_rule * per, 100 * n_ins / n_rule if n_rule else None])
+    rep.table("boundary_repeats", "The same character emitted on both sides of a window boundary",
+              ["group", "decoding", "seeds", "boundaries per run"]
+              + [f"gap {lo}-{hi} frames" for lo, hi in gap_edges]
+              + [f"gap <= {BOUNDARY_GAP_FRAMES} (rule)", "% of those with one copy an insertion"], rows,
+              "Per 100 window boundaries, pooled over seeds: consecutive identical characters in the greedy output, "
+              "one emitted before a boundary (multiple of 498 emissions) and one after, by the gap between them "
+              f"(1 frame = {1000 * FRAME_S:.0f} ms). Full session: the same positions, but nothing is cut there, "
+              "so it is the base rate of genuine double letters (and model repeats) at those points. Duplicate "
+              "hypothesis: symmetric well above windowed and full session at small gaps, and most of those with "
+              "one copy counted as an insertion. Val rows: from val_predictions.npz (boundaries counted up to "
+              "the last emission).")
+
+    # 3. the rule: symmetric + rule minus symmetric, test (bootstrap) and val (sweep)
+    utt = gt["utterance"]
+    n_utt = utt.max() + 1
+    N = np.bincount(utt, minlength=n_utt).astype(float)
+    n = len(gt["text"])
+    rows = []
+    for g, rs in sym_groups.items():
+        Er = np.stack([utterance_errors(r["phases"]["test_sym_rule"], utt, n_utt) for r in rs])
+        Es = np.stack([utterance_errors(r["phases"]["test_sym"], utt, n_utt) for r in rs])
+        obs, lo, hi, p = paired_bootstrap(Er, Es, N, B, np.random.default_rng(seed), True, same_checkpoints=True)
+        sym_t = [rates(r["phases"]["test_sym"], n)["CER"] for r in rs]
+        rule_t = [rates(r["phases"]["test_sym_rule"], n)["CER"] for r in rs]
+        row = [g, len(rs), ", ".join(f"s{r['seed']} {b - a:+.2f}" for r, a, b in zip(rs, sym_t, rule_t)),
+               np.mean(sym_t), np.mean(rule_t), obs, lo, hi, fmt(p, 4)]
+        have_val = all("val_sym" in r["val_phases"] for r in rs)
+        if have_val:
+            vs, vr = [], {gap: [] for gap in BOUNDARY_GAP_SWEEP}
+            for r in rs:
+                v = r["val_phases"]["val_sym"]
+                vs.append(cer(v["target"], r["labels_to_str"](v["labels"])))
+                for gap in BOUNDARY_GAP_SWEEP:
+                    lr, _ = apply_boundary_rule(v["labels"], v["frames"], gap)
+                    vr[gap].append(cer(v["target"], r["labels_to_str"](lr)))
+            row += [", ".join(f"s{r['seed']} {b - a:+.2f}" for r, a, b in zip(rs, vs, vr[BOUNDARY_GAP_FRAMES])),
+                    np.mean(vs)] + [np.mean(vr[gap]) - np.mean(vs) for gap in BOUNDARY_GAP_SWEEP]
+        else:
+            row += ["(no val_predictions.npz)", None] + [None] * len(BOUNDARY_GAP_SWEEP)
+        rows.append(row)
+    rep.table("boundary_rule", f"Boundary rule (gap <= {BOUNDARY_GAP_FRAMES} frames) on symmetric decoding",
+              ["group", "seeds", "test: per seed", "test CER symmetric", "test CER symmetric + rule",
+               "test: rule - symmetric", "95% low", "95% high", "p (two-sided)", "val: per seed",
+               "val CER symmetric"] + [f"val: rule - symmetric, gap <= {gap}" for gap in BOUNDARY_GAP_SWEEP],
+              rows,
+              "Negative = the rule helps. Test: paired bootstrap over utterances and seeds (same checkpoints, "
+              f"only the rule differs). The gap ({BOUNDARY_GAP_FRAMES} frames) was fixed before running; the val "
+              "sweep only shows how sensitive the result is, and nothing is chosen on test. For TDS and UniLSTM "
+              "(symmetric = windowed) the rule can only remove genuine repeats, so their rows are its cost. Val "
+              "CERs are recomputed from val_predictions.npz (may differ from results.json by a few hundredths if "
+              "that file came from a later --val_predictions_only pass).")
 
 
 def figure_sdi(rep, groups, n, plt):
@@ -702,6 +912,7 @@ def main():
     table_hands(rep, groups, gt)
     table_bootstrap(rep, groups, gt, [tuple(p.split(":")) for p in args.pairs], args.bootstrap, args.seed)
     table_gap(rep, groups, gt, args.bootstrap, args.seed, plt)
+    table_boundary(rep, groups, gt, args.bootstrap, args.seed)
     rep.write(
         "# Error analysis (test session)\n\n"
         f"Generated by `scripts/analyze.py` from {len(runs)} runs in {len(groups)} groups. "

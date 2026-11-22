@@ -1,6 +1,6 @@
 # HANDOFF (read this first)
 
-State as of 2026-11-22. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
+State as of 2026-11-22 (evening). Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
 
 ## Layout (verified)
 
@@ -122,12 +122,28 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
   - **Latency:** symmetric decoding waits for 1 s of future EMG, so it is an offline-accuracy result, not a free gain for real-time typing; TDS and UniLSTM need no lookahead. This is in PLAN.md and in the analyze.py table note.
 - **Level shift, not drift:** the full-session BiLSTM excess is there from minute 0 and does not grow (PLAN.md, the analysis item). The wording in analyze.py and report/analysis.md is fixed. analysis.md has a hand-added level-shift table until the next regeneration. Do not write "state degrades over time" in the report.
 
+## Symmetric results; window-boundary analysis (2026-11-22, later)
+
+- **Second analysis in report/** (23 runs). Left out with reasons: bigru-e80-s0, unilstm-e80-s0 and cnn-rnn-e80-s0 (best checkpoints lost; results.json kept, so their CERs stand), bilstm-s0 (duplicate).
+- **Symmetric pass incomplete.** tds-e80 s1/s2, cnn-rnn-e80-s1, xfmr-e80-s1 and the 500/1000 Hz runs (TDS and BiLSTM) were not retested; why the loop stopped is not visible from here (most likely the Colab session ended). The cell now prints a plan (full retest / val predictions only / done / skip, with reasons), shows [k/n] progress, keeps going past a failing run, and can be rerun: finished runs are skipped.
+- **Results vs prediction** (PLAN.md): TDS and UniLSTM 0.00 on both splits. BiGRU -1.32 test / -1.04 val; BiLSTM s0 and s2 improve, s1 gets worse (+0.76 / +1.90); Transformer no clear effect. The last 0.4 s is flattened, but the first 0.4 s got worse (BiGRU 26.6 -> 30.8, BiLSTM 23.1 -> 27.8), against the prediction.
+- **bilstm-e80-s1 is fragile to inputs longer than its training windows** (worse with symmetric windows and +9.38 on the full session). PLAN.md has a prediction for the pending sr500/sr1000 BiLSTM runs as a test of this link.
+- **GPU nondeterminism.** Retests moved some CERs by up to 0.05 (bigru-s2 20.60 -> 20.62, unilstm-s1 22.78 -> 22.82, bilstm-sr250 22.09 -> 22.04, and val by similar amounts). PLAN.md now uses the latest results.json values everywhere (report/tables/runs.csv). The notebook's val check after a retest allows 0.1.
+- **Window-boundary analysis** (Alexander's hypothesis: a keystroke near the boundary is emitted at the end of window k and again at the start of window k+1). It is in analyze.py, from the saved argmax, with no GPU:
+  - `window_position_sdi`: window position split into sub/del/ins;
+  - `boundary_repeats`: the same character on both sides of a boundary, by gap, per 100 boundaries, with full session as the base rate;
+  - `boundary_rule`: drop window k+1's copy when it repeats window k's last character within 12 frames (fixed in advance). It is applied to the symmetric decoding, with a paired bootstrap on test and a val sweep of the gap for sensitivity only.
+  - Predictions are in PLAN.md, written before running.
+  - Tested on fake runs with planted duplicates: they were found (97% with one copy counted as an insertion), the rule removed exactly them, and TDS was unchanged.
+- **val_predictions.npz.** Every retest now writes the val session predictions, windowed and symmetric, for the val side of the boundary rule. `--retest --val_predictions_only` (notebook: `run(name, retest=True, val_only=True)`) writes only that file and leaves results.json alone, so already-retested runs do not get their test numbers re-decoded. CPU smoke tests OK for both paths.
+- `emg2qwerty_report/` (a copy of the Drive output that landed in the repo) is gitignored. It is identical to report/ and can be deleted.
+
 ## Next steps, in order
 
 1. In Colab: pull, then rerun the setup and run-helper cells.
-2. Run the unilstm/cnn-rnn seed-0 cell. Check that val CER is unchanged, or that the run is marked with a reason.
-3. Run the symmetric-context cell (retests every e80 and sampling-rate run; a few minutes each). Check that TDS and UniLSTM show 0.00 for symmetric - windowed on both val and test. Runs already retested with 3dcc09a (test_sym but no val_sym) are retested again.
-4. Rerun the analysis cell, copy the output into `report/` (this replaces the hand-added level-shift note with the generated `gap_drift` table), and commit it. Compare the symmetric results with the prediction in PLAN.md.
+2. Run the symmetric-context cell. Check its plan: the runs listed above should show "full retest", and the runs already done should show "val predictions only". Rerun the cell after a disconnect.
+3. Check that TDS and UniLSTM show 0.00 on both splits for the new runs, and that bilstm-sr500/sr1000 match the fragility prediction in PLAN.md.
+4. Rerun the analysis cell, copy the output into `report/`, commit it. Compare `window_position_sdi`, `boundary_repeats` and `boundary_rule` with the predictions in PLAN.md (boundary analysis section).
 5. Then the report.
 
 ## Open questions / issues

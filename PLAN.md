@@ -34,25 +34,27 @@ greedy CTC decoding. Checkpoint selected by best val/CER. Run names are
 
 ## Stage 1 results, all seeds (2026-11-20; third seeds of BiGRU, CNN+BiLSTM, Transformer 2026-11-21)
 
-80 epochs, peak lr 1e-3, best-val-CER checkpoint, greedy decoding. Test CER windowed is the headline. Mean ± sd over seeds (sd with ddof=1). Val CER per seed: BiLSTM 17.59 / 18.19 / 17.61, TDS 18.92 / 19.41 / 18.83, UniLSTM 20.98 / 21.25 / 21.47, BiGRU 18.61 / 19.05 / 19.10, CNN+BiLSTM 18.56 / 17.21 / 18.25, Transformer 23.81 / 24.70 / 24.57.
+80 epochs, peak lr 1e-3, best-val-CER checkpoint, greedy decoding. Test CER windowed is the headline. Mean ± sd over seeds (sd with ddof=1). Val CER per seed: BiLSTM 17.59 / 18.19 / 17.61, TDS 18.92 / 19.41 / 18.83, UniLSTM 20.98 / 21.29 / 21.49, BiGRU 18.61 / 19.03 / 19.12, CNN+BiLSTM 18.56 / 17.21 / 18.25, Transformer 23.81 / 24.70 / 24.57.
 
 | Model       | Seeds | Val CER                | Test CER windowed (per seed)              | Mean ± sd     | Test CER full session (per seed)     |
 |-------------|-------|------------------------|-------------------------------------------|---------------|--------------------------------------|
 | BiLSTM      | 3     | 17.80 ± 0.34           | 20.51, 20.25, 18.76                       | 19.84 ± 0.94  | 21.18, 29.63, 16.90                  |
-| BiGRU       | 3     | 18.92 ± 0.27           | 19.65, 19.65, 20.60                       | 19.97 ± 0.55  | 21.76 (s0)                           |
-| CNN+BiLSTM  | 3     | 18.01 ± 0.71           | 20.40, 19.88, 20.75                       | 20.34 ± 0.44  | 19.60 (s0)                           |
+| BiGRU       | 3     | 18.92 ± 0.27           | 19.65, 19.65, 20.62                       | 19.97 ± 0.56  | 21.76, 19.71, 21.31                  |
+| CNN+BiLSTM  | 3     | 18.01 ± 0.71           | 20.40, 19.88, 20.75                       | 20.34 ± 0.44  | 19.60, 18.93, 19.41                  |
 | TDS         | 3     | 19.05 ± 0.31           | 20.55, 21.79, 21.09                       | 21.14 ± 0.62  | = windowed (all 3)                   |
-| UniLSTM     | 3     | 21.23 ± 0.25           | 23.02, 22.78, 22.11                       | 22.64 ± 0.47  | 22.43 (s0)                           |
+| UniLSTM     | 3     | 21.25 ± 0.26           | 23.02, 22.82, 22.11                       | 22.65 ± 0.48  | 22.43, 22.48, 21.81                  |
 | Transformer | 3     | 24.36 ± 0.48           | 25.65, 25.33, 25.78                       | 25.59 ± 0.23  | skipped (O(T^2))                     |
 
-bigru-e80-s0: the numbers above are its original results (val 18.61, test 19.65, full 21.76). A retest on 2026-11-21 loaded the checkpoint of an accidental restart in the same folder (epoch 1, CER 100); the notebook's repair cell restores it (HANDOFF.md). Until that has run, its test_predictions.npz is not usable.
+bigru-e80-s0: the numbers above are its original results (val 18.61, test 19.65, full 21.76). A retest on 2026-11-21 loaded the checkpoint of an accidental restart in the same folder (epoch 1, CER 100). Its original best checkpoint is gone, so the repair cell restored results.json from results.prev.json and marked the run NO_PREDICTIONS: its CERs stand, but it is not in the error analysis. The same holds for unilstm-e80-s0 and cnn-rnn-e80-s0 (best checkpoints missing; results.json kept).
+
+**Numbers are the latest retest values (2026-11-22).** Every run with a usable checkpoint was retested for the symmetric-context pass, and a retest re-decodes val and test. GPU decoding is not bitwise deterministic (cuDNN's RNN kernels), so some CERs moved by up to 0.05, e.g. bigru-e80-s2 test 20.60 -> 20.62, unilstm-e80-s1 test 22.78 -> 22.82 and val 21.25 -> 21.29, bilstm-sr250-e80-s0 test 22.09 -> 22.04 and val 21.71 -> 21.75. These are far below the seed sd (0.3 on val, 0.5-0.9 on test) and change no reading. This file, the report and the analysis all use the values in each run's latest results.json (`report/tables/runs.csv`); the three runs above that could not be retested keep their original values. The full-session column now has all seeds where the retest ran it.
 
 Same-seed differences in test CER (windowed):
-- BiLSTM - UniLSTM: -2.51, -2.53, -3.35. Every seed, about 2.8 points: future context is worth something, and this is the most solid claim so far.
+- BiLSTM - UniLSTM: -2.51, -2.57, -3.35. Every seed, about 2.8 points: future context is worth something, and this is the most solid claim so far.
 - BiLSTM - TDS: -0.04, -1.54, -2.33. Mean -1.3, but one seed is a tie; the paired bootstrap (`scripts/analyze.py`) decides whether to call it.
-- TDS - UniLSTM: -2.47, -0.99, -1.02. A fixed 1 s causal window beats an LSTM with unbounded past, at least under windowed decoding, which restarts the LSTM state every 4 s (see the windowed vs full-session analysis item: UniLSTM's full-session CER for seed 0 was 0.6 lower).
+- TDS - UniLSTM: -2.47, -1.03, -1.02. A fixed 1 s causal window beats an LSTM with unbounded past, at least under windowed decoding, which restarts the LSTM state every 4 s (see the windowed vs full-session analysis item: UniLSTM's full-session CER for seed 0 was 0.6 lower).
 - BiGRU (19.97 ± 0.55) and CNN+BiLSTM (20.34 ± 0.44) sit inside the BiLSTM-TDS range on test, now with three seeds each; neither is separable from BiLSTM (19.84 ± 0.94). The third seeds did not change any ordering: the Transformer's s2 (25.78) is as far behind as s0 and s1. CNN+BiLSTM seed 1 has the lowest val CER of any run (17.21) but a test CER of 19.88, and its seeds span 1.35 points on val (17.21-18.56): one more reason not to rank models on single val numbers. With three seeds, CNN+BiLSTM's val mean (18.01) is 0.21 behind BiLSTM's (17.80), well inside its sd of 0.71.
-- Val and test agree on the ordering of the three key models: BiLSTM (17.80) < TDS (19.05) < UniLSTM (21.23) on val, the same order on test.
+- Val and test agree on the ordering of the three key models: BiLSTM (17.80) < TDS (19.05) < UniLSTM (21.25) on val, the same order on test.
 - Full session vs windowed for BiLSTM: +0.67, +9.38, -1.86. The seed-1 jump to 29.63 shows that full-session decoding of a bidirectional RNN can break down badly. The analysis item below finds a constant offset from minute 0, not a drift, so it is not evidence that the state degrades over the 18.8 minutes.
 
 ## Stage 1 seed-0 results (2026-11-19)
@@ -202,22 +204,22 @@ character to left or right hand.
 
 ### Stage 2e: Sampling rate (TDS and BiLSTM, seed 0) -- done 2026-11-21
 
-Results (seed 0; the 2000 Hz points are tds-e80-s0 and bilstm-e80-s0 from Stage 1). Δ = against the same model's 2000 Hz seed-0 run. Parameters: the first MLP layer shrinks by (528 - inputs) x 384 per band, two bands.
+Results (seed 0, latest retest values; the 2000 Hz points are tds-e80-s0 and bilstm-e80-s0 from Stage 1). Δ = against the same model's 2000 Hz seed-0 run. Parameters: the first MLP layer shrinks by (528 - inputs) x 384 per band, two bands.
 
 | Rate    | TDS params | TDS val | Δ val | TDS test (windowed = full) | Δ test | BiLSTM params | BiLSTM val | Δ val | BiLSTM test windowed | Δ test | BiLSTM full session | Full - windowed |
 |---------|------------|---------|-------|----------------------------|--------|---------------|------------|-------|----------------------|--------|---------------------|-----------------|
 | 2000 Hz | 5,293,315  | 18.92   |       | 20.55                      |        | 4,135,331     | 17.59      |       | 20.51                |        | 21.18               | +0.67           |
 | 1000 Hz | 5,096,707  | 18.17   | -0.75 | 20.40                      | -0.15  | 3,938,723     | 16.95      | -0.64 | 18.02                | -2.49  | 25.42               | +7.40           |
 | 500 Hz  | 4,998,403  | 18.90   | -0.02 | 21.87                      | +1.32  | 3,840,419     | 17.90      | +0.31 | 19.04                | -1.47  | 23.23               | +4.19           |
-| 250 Hz  | 4,949,251  | 22.88   | +3.96 | 24.21                      | +3.66  | 3,791,267     | 21.71      | +4.12 | 22.09                | +1.58  | 21.96               | -0.13           |
+| 250 Hz  | 4,949,251  | 22.88   | +3.96 | 24.21                      | +3.66  | 3,791,267     | 21.75      | +4.16 | 22.04                | +1.53  | 21.96               | -0.08           |
 
 Reading (one seed per rate). The noise floor is the Stage 1 seed sd: on val 0.31 for TDS and 0.34 for BiLSTM; on test 0.62 and 0.94. As everywhere, val is the split the reading leans on; test is reported next to it.
-- **250 Hz is a clear loss for both models, on both splits.** Val +3.96 (TDS) and +4.12 (BiLSTM), more than 10 val sd. Test +3.66 and +1.58 (+2.25 against BiLSTM's three-seed mean of 19.84). The 125-250 Hz band carries information both models use.
+- **250 Hz is a clear loss for both models, on both splits.** Val +3.96 (TDS) and +4.16 (BiLSTM), more than 10 val sd. Test +3.66 and +1.53 (+2.20 against BiLSTM's three-seed mean of 19.84). The 125-250 Hz band carries information both models use.
 - **1000 Hz costs nothing.** Both splits put both models level or slightly better: val -0.75 and -0.64, test -0.15 and -2.49. Content above 500 Hz is not needed, as expected for sEMG. The val gains are about 2 val sd. Against the three-seed val means (TDS 19.05, BiLSTM 17.80) they are -0.88 and -0.85. That is suggestive, but one seed cannot separate "the high bins are noise" or "the smaller MLP regularises" (confound 1) from seed luck, so it is not claimed as an improvement.
 - **500 Hz: no loss on val; the splits disagree on test.** Val is flat for both: TDS -0.02, BiLSTM +0.31, within 1 sd. Test moves in opposite directions: TDS +1.32, BiLSTM -1.47, both within about 2 test sd. Read as no clear effect at 500 Hz.
 - **The big BiLSTM test gain at 1000 Hz (-2.49) is mostly a test-split effect.** Val shows only -0.64. Also, bilstm-e80-s0 is the worst of BiLSTM's three 2 kHz seeds on test (20.51, against 20.25 and 18.76), and 18.02 is only 0.74 below the best of them.
 - **Report:** "Downsampling to 500 Hz (Nyquist 250 Hz) causes no measurable loss for either model; at 250 Hz (Nyquist 125 Hz) both lose about 4 points of val CER. The threshold lies between 125 and 250 Hz of bandwidth."
-- **BiLSTM full-session gaps are +7.40, +4.19, -0.13** at 1000, 500 and 250 Hz. They are as erratic as the 2 kHz seeds (+0.67, +9.38, -1.86), so they say nothing about rate. They add four more examples of the full-session instability of the bidirectional LSTM, for the analysis item below.
+- **BiLSTM full-session gaps are +7.40, +4.19, -0.08** at 1000, 500 and 250 Hz. They are as erratic as the 2 kHz seeds (+0.67, +9.38, -1.86), so they say nothing about rate. They add four more examples of the full-session instability of the bidirectional LSTM, for the analysis item below.
 - **Windowed vs full for TDS** is identical at every rate, as by construction.
 - Paired bootstrap of each lower rate against the 2 kHz group (`--pairs` in the notebook's analysis cell): the same-seed s0 row is the like-for-like comparison; the utterance interval covers test noise only, not seed noise.
 
@@ -272,7 +274,7 @@ Analysis, from saved predictions (`test_predictions.npz`: target text, predicted
 - Edge effect: windowed-mode error rate as a function of position inside the 498-frame emitting part of a window (first and last 0.5 s vs the middle). Mechanism 2 predicts more errors near window starts, most for UniLSTM.
 - Drift: full-session error rate against time into the session (e.g. per 1-minute segment), compared with windowed mode on the same segments. Mechanism 1 predicts a full-session excess that grows with time or appears early in the backward direction.
 - Where errors differ: substitutions vs deletions vs insertions for the two modes.
-Implemented in `scripts/analyze.py` (tables `gap`, `gap_window_position`, `gap_session_time`, `gap_drift`, figures `gap_window_position.png`, `gap_session_time.png`). The full-session row of the window-position table is the control: it has no windows, so any rise at a window edge in the windowed row is an edge effect. Stage 1 gaps for BiLSTM over three seeds: +0.67, +9.38, -1.86, so one seed breaks down badly on the full session. The Stage 2e BiLSTM runs add +7.40 (1000 Hz), +4.19 (500 Hz) and -0.13 (250 Hz). Six BiLSTM checkpoints in all: three are 4-9 points worse on the full session, one slightly worse, two level or better. So the breakdown is not one bad seed, but it is not systematic either. TDS is identical at every rate.
+Implemented in `scripts/analyze.py` (tables `gap`, `gap_window_position`, `gap_session_time`, `gap_drift`, figures `gap_window_position.png`, `gap_session_time.png`). The full-session row of the window-position table is the control: it has no windows, so any rise at a window edge in the windowed row is an edge effect. Stage 1 gaps for BiLSTM over three seeds: +0.67, +9.38, -1.86, so one seed breaks down badly on the full session. The Stage 2e BiLSTM runs add +7.40 (1000 Hz), +4.19 (500 Hz) and -0.08 (250 Hz). Six BiLSTM checkpoints in all: three are 4-9 points worse on the full session, one slightly worse, two level or better. So the breakdown is not one bad seed, but it is not systematic either. TDS is identical at every rate.
 The CNN+BiLSTM fits neither mechanism cleanly (bidirectional, yet better on full sessions); if this holds across the analysis, say so rather than forcing it into one story.
 
 **Results of the first analysis run (report/, 2026-11-22):**
@@ -322,6 +324,58 @@ Method:
    - Size, roughly: the last bin holds a tenth of the characters and is about 15 points worse, so flattening it is worth about 1.5 points of CER. Somewhat more if the 0.4-0.8 s bin also improves.
    - The first-bin rise (past side) should stay, since past context is unchanged.
 3. If the bidirectional models improve by about that much, the remaining BiLSTM vs UniLSTM gap (about 2.8 points under windowed decoding) is a lower bound on what future context is worth. The windowed decoding understates it.
+
+**Results, first symmetric pass (report/, 2026-11-22).** Not every run was retested yet: tds-e80 s1/s2, cnn-rnn-e80 s1, xfmr-e80 s1 and the 500 and 1000 Hz runs (TDS and BiLSTM) are still missing; the notebook cell now lists what it will do and resumes. Symmetric minus windowed CER, same checkpoints:
+
+| group | seeds | test (per seed) | test mean [95% CI] | val (per seed) | val mean |
+|---|---|---|---|---|---|
+| BiGRU | s1, s2 | -1.19, -1.45 | -1.32 [-1.91, -0.73] | -1.06, -1.02 | -1.04 |
+| BiLSTM | s0, s1, s2 | -2.16, +0.76, -1.73 | -1.04 [-2.34, +0.62] | -0.29, +1.90, -1.92 | -0.10 |
+| BiLSTM 250 Hz | s0 | -1.36 | -1.36 [-2.05, -0.70] | -0.77 | -0.77 |
+| CNN+BiLSTM | s2 | -0.84 | -0.84 [-1.26, -0.44] | -0.97 | -0.97 |
+| Transformer | s0, s2 | -0.73, -0.24 | -0.49 [-1.15, +0.13] | +0.09, -0.33 | -0.12 |
+| TDS (2 kHz s0, 250 Hz s0), UniLSTM (s1, s2) | | 0.00 | 0.00 | 0.00 | 0.00 |
+
+- Prediction 1 held: TDS and UniLSTM are unchanged, exactly, on both splits.
+- Prediction 2 held for the recurrent bidirectional models, with one exception: BiGRU (both seeds), CNN+BiLSTM (one seed), BiLSTM s0 and s2 and the 250 Hz BiLSTM improve on val and test. bilstm-e80-s1 gets worse (next paragraph). The Transformer shows no clear effect (val -0.12, test interval includes 0). So the claim is "future context at the window end helps the bidirectional RNNs", not "all bidirectional models".
+- Window position: the last 0.4 s is flattened as predicted (BiGRU 34.8 -> 17.7, BiLSTM 36.4 -> 17.7 errors/100, the mid-window level).
+- The first-bin part of the prediction was wrong. It did not stay; it rose: BiGRU 26.6 -> 30.8, BiLSTM 23.1 -> 27.8 (and 20.1 -> 23.5 in BiLSTM's 0.4-0.8 s bin). The past context of those frames did not change, so something else is going on (boundary analysis below). It is why the net gain (about 1.0-1.3 points) is below the 1.5 predicted.
+
+**One checkpoint is fragile to inputs longer than training windows.** bilstm-e80-s1 is the only run that gets worse with symmetric context (+0.76 test, +1.90 val), and it is also the seed that collapsed on the full session (+9.38). A symmetric window is 746 frames, 124 more than any training window (622); the full session is 140,757. Both inputs are longer than anything seen in training, and on both this checkpoint gets worse where its two siblings improve or stay level. So its symmetric result mixes two effects: more future context (helps) and a longer input (hurts this checkpoint). It also pulls the BiLSTM group mean down (-1.04, val -0.10; s0 and s2 alone: test -1.95, val -1.11).
+- Test of the link, written before the remaining runs finish: bilstm-sr1000-e80-s0 and bilstm-sr500-e80-s0, the other BiLSTM checkpoints with large full-session gaps (+7.40, +4.19), should gain less from symmetric context than s0 and s2 (about -2 on test), or get worse, at least on val. bilstm-sr250-e80-s0 (full-session gap -0.08) gained -1.36 / -0.77, consistent with the link.
+- Report wording: "one of six BiLSTM checkpoints is fragile to inputs longer than its training windows", not a property of the architecture.
+
+### Analysis item: why the first 0.4 s of a window gets worse under symmetric decoding -- implemented 2026-11-22
+
+**Hypothesis (duplicates at the boundary).** A keystroke just before a window boundary is now seen by window k, because of its future context, and emitted at the end of window k. Window k+1 sees the same keystroke in its past context and emits it again at its start. Window k+1's copy is an extra character: an insertion in the first bin. Under windowed decoding window k never saw the keystroke (that was the end-of-window deletion), so there was only one copy.
+
+Alternative: a symmetric window is longer than any training window (746 vs 622 frames), and the backward pass reaches the start of the window after 124 more steps than in training. That would raise substitutions and deletions as well as insertions, would not involve repeated characters, and should be strongest in bilstm-e80-s1.
+
+Test, from the saved predictions (no GPU; analyze.py tables `window_position_sdi` and `boundary_repeats`):
+- `window_position_sdi`: the window-position table split into substitutions, deletions and insertions, with the same runs in every row of a group.
+- `boundary_repeats`: the same character emitted on both sides of a window boundary (one emission before a multiple of 498 frames, the next one after it), per 100 boundaries, by the gap between the two. The full-session row counts the same positions, where nothing is cut, as the base rate of genuine double letters.
+
+**Prediction, written before running:**
+1. BiGRU and BiLSTM, first 0.4 s: the symmetric rise (about +4 to +5 errors/100) is almost all insertions; substitutions and deletions change by less than 1.
+2. Last 0.4 s: the windowed excess that the symmetric mode removes (about 17-19 errors/100) is mostly deletions.
+3. `boundary_repeats`, gap up to 12 frames (96 ms): symmetric well above windowed and full session for BiGRU and BiLSTM, with most of them having one copy counted as an insertion. Size: a 0.4 s bin holds about 1.6 target characters per window (4627 characters, 283 windows), so a rise of 4.5 per 100 is about 7 duplicates per 100 boundaries. Windowed and full session: about 0-1 per 100.
+4. TDS and UniLSTM: every row identical between windowed and symmetric.
+If instead the first-bin rise is mainly substitutions and deletions, and repeats are not raised, the duplicate hypothesis is wrong and the longer-window explanation is the better candidate.
+
+**Boundary rule (test-time post-processing, no training), if the hypothesis holds.** "Keep only window k's emissions up to the boundary" is already the layout: each window emits only its own 498 frames, and the two copies are each inside their own window. The rule therefore looks across the boundary:
+- If the last character emitted by window k and the first character emitted by window k+1 are the same and at most 12 frames (96 ms) apart, drop window k+1's copy.
+- The gap is fixed in advance, not tuned. The two copies of one keystroke should be a few frames apart, since both windows place the CTC spike at about the same time. Two real presses of the same key are rarely closer than about 100 ms. The full-session row of `boundary_repeats` measures how often a real pair falls within the gap.
+- Applied to the symmetric decoding (`symmetric + boundary rule` rows; table `boundary_rule`). Computed from the saved per-frame argmax, so it is exact: greedy decoding depends only on the argmax.
+- Val as well as test. Every retest now also writes `val_predictions.npz` (the val session, windowed and symmetric). Runs already retested get it from `--retest --val_predictions_only`, which decodes only the val session and leaves results.json and the test numbers alone. The val columns of `boundary_rule` include a sweep of the gap (4-25 frames) for sensitivity only: nothing is chosen on test, and the reported gap stays 12.
+- Reported next to the windowed and symmetric numbers; the headline stays `test/CER`.
+
+**Prediction for the rule, written before running:**
+1. BiGRU and BiLSTM: rule minus symmetric about -0.3 to -0.4 points, on test and on val: it removes most of the first-bin rise, about 4.5 errors/100 in one bin of ten. The first bin returns to about its windowed level (BiGRU about 27, BiLSTM about 23). It does not return to the mid-window level: that bin was already raised under windowed decoding, for some other reason.
+2. Symmetric + rule minus windowed then comes to about -1.4 to -1.7 points for BiGRU, close to the original 1.5-point prediction.
+3. TDS and UniLSTM (symmetric = windowed): cost at most 0.05 points, from genuine double letters within 12 frames across a boundary.
+4. CNN+BiLSTM and the Transformer: about 0. Their first bin did not rise under symmetric decoding (CNN+BiLSTM 18.2 -> 17.2, Transformer 28.6 -> 28.6).
+5. bilstm-e80-s1: less gain than s0 and s2, if part of its first-bin damage comes from the longer window rather than duplicates.
+6. The val sweep: about flat from 8 to 16 frames; at 25 frames it starts removing genuine doubles on TDS and UniLSTM.
 
 ## Budget summary
 

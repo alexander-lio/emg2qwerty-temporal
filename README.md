@@ -78,6 +78,9 @@ python scripts/train.py --encoder bilstm --seed 0 --max_epochs 80 --sample_rate_
 # skips runs marked NO_PREDICTIONS.txt.
 python scripts/train.py --encoder bilstm --retest --output_dir logs/bilstm-e80-s0
 
+# Only write val_predictions.npz (val session, windowed and symmetric); results.json untouched
+python scripts/train.py --encoder bilstm --retest --val_predictions_only --output_dir logs/bilstm-e80-s0
+
 # Error analysis over all runs in a folder
 python scripts/analyze.py --runs_dir logs --data_root data/89335547 --out report
 ```
@@ -97,9 +100,15 @@ Each run directory holds:
   1 s of extra future context) and `test_full/CER` (whole session at once)
 - `test_predictions.npz`: target text, predicted text and per-frame argmax
   for each of those three decodings (input to `scripts/analyze.py`)
+- `val_predictions.npz`: the same for the validation session, windowed and
+  symmetric (input to the boundary-rule check in `scripts/analyze.py`)
 
 `report/` holds the output of `scripts/analyze.py` on the reported runs
 (tables, figures, `analysis.md`).
+
+A retest of the same checkpoint is not bitwise reproducible on GPU (cuDNN RNN
+kernels): CERs can move by a few hundredths. The reported values are those in
+each run's latest `results.json`.
 
 A run resumes from `last.ckpt` if its directory already exists, but only if
 `config.json` matches the requested configuration. A changed configuration

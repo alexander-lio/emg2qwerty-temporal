@@ -38,8 +38,18 @@ frames, default 124; 0 turns it off; see src/lightning_module.py), and full
 session (`test_full/CER`). The validation session is also decoded the way the
 test session is, windowed (`val_win/CER`) and symmetric (`val_sym/CER`), so
 the symmetric-context effect can be read on val (val_sym - val_win) and not
-on test alone. `val/CER` (training-style windows) stays the selection metric. --test_future_frames is a test-time setting, not
-part of the run config, so it can change on --retest.
+on test alone. `val/CER` (training-style windows) stays the selection metric.
+--test_future_frames is a test-time setting, not part of the run config, so
+it can change on --retest.
+
+val_predictions.npz holds the val session's predictions for both modes (same
+keys as test_predictions.npz), so post-hoc decoding rules can be checked on
+val with scripts/analyze.py. `--retest --val_predictions_only` writes just
+that file for a finished run and leaves results.json alone.
+
+GPU nondeterminism: a retest of the same checkpoint can move CERs by a few
+hundredths (cuDNN RNN kernels are not bitwise deterministic). The values in
+the latest results.json are the reported ones.
 """
 
 import argparse
@@ -386,7 +396,12 @@ def val_session_cers(module, args) -> dict:
     training-style windows of the val dataset and is not the same decoding, so
     the symmetric-context effect on val is val_sym - val_win (same checkpoint,
     only the right context differs). Runs outside Lightning: the module is
-    in eval mode and nothing is logged or trained."""
+    in eval mode and nothing is logged or trained.
+
+    Returns (cers, predictions): cers has val_win/CER, val_sym/CER and
+    val_session_time_s; predictions has, per mode, the target text, the
+    predicted text and the per-frame argmax, the same keys as
+    test_predictions.npz (written to val_predictions.npz)."""
     from emg2qwerty.data import LabelData
     from emg2qwerty.metrics import CharacterErrorRates
 
@@ -400,7 +415,7 @@ def val_session_cers(module, args) -> dict:
     loader = DataLoader(ds, batch_size=1, shuffle=False, collate_fn=WindowedEMGDataset.collate)
     device = torch.device("cuda" if args.accelerator != "cpu" and torch.cuda.is_available() else "cpu")
     module = module.to(device).eval()
-    out, t0 = {}, time.time()
+    out, preds_out, t0 = {}, {}, time.time()
     modes = [("val_win", 0)] + ([("val_sym", args.test_future_frames)] if args.test_future_frames > 0 else [])
     for name, future in modes:
         metric = CharacterErrorRates()
@@ -411,11 +426,22 @@ def val_session_cers(module, args) -> dict:
             preds = module.decoder.decode_batch(emissions=emissions.cpu().numpy(),
                                                 emission_lengths=lengths.numpy())
             targets, tlens = batch["targets"].numpy(), batch["target_lengths"].numpy()
-            for i, pred in enumerate(preds):
-                metric.update(prediction=pred, target=LabelData.from_labels(targets[: tlens[i], i]))
+            assert len(preds) == 1 and len(loader) == 1, "expected one val session"
+            target = LabelData.from_labels(targets[: tlens[0], 0])
+            metric.update(prediction=preds[0], target=target)
+            preds_out[name] = {
+                "target_text": target.text, "pred_text": preds[0].text,
+                "frame_argmax": emissions[: lengths[0], 0].argmax(-1).to(torch.uint8).cpu().numpy(),
+            }
         out[f"{name}/CER"] = metric.compute()["CER"]
     out["val_session_time_s"] = round(time.time() - t0, 1)
-    return out
+    return out, preds_out
+
+
+def save_predictions(path: Path, outputs: dict) -> None:
+    """{phase: {key: value}} -> npz with keys '<phase>__<key>'."""
+    np.savez_compressed(path, **{f"{phase}__{key}": np.asarray(val)
+                                 for phase, out in outputs.items() for key, val in out.items()})
 
 
 def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loader, results):
@@ -435,7 +461,7 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
     log(f"test done in {test_time:.0f} s (windowed pass {module.test_windowed_time_s} s); "
         f"full session: {module.test_full_info}")
     log("val session decoded like the test session: windowed and symmetric context")
-    val_session = val_session_cers(module, args)
+    val_session, val_preds = val_session_cers(module, args)
     log(f"val session: {val_session}")
 
     results.update({
@@ -450,11 +476,8 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
         "val_session_time_s": val_session["val_session_time_s"],
         "test_metrics": test_results[0] if test_results else {},
     })
-    np.savez_compressed(
-        output_dir / "test_predictions.npz",
-        **{f"{phase}__{key}": np.asarray(val)
-           for phase, out in module.test_outputs.items() for key, val in out.items()},
-    )
+    save_predictions(output_dir / "test_predictions.npz", module.test_outputs)
+    save_predictions(output_dir / "val_predictions.npz", val_preds)
     with open(output_dir / "results.json", "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nResults saved to {output_dir / 'results.json'}")
@@ -466,6 +489,26 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
           f"{results['test_metrics'].get('test_sym/CER', 'N/A')}")
     print(f"Test CER (full session): {results['test_metrics'].get('test_full/CER', 'N/A')} "
           f"[{module.test_full_info.get('status')}]")
+
+
+def val_predictions_only(args, output_dir: Path, best_path: str) -> None:
+    """--retest --val_predictions_only: decode the val session (windowed and
+    symmetric) with the best checkpoint and write val_predictions.npz.
+    results.json and test_predictions.npz are not touched, so the test
+    numbers of a finished run stay as they are (a full retest re-decodes the
+    test session, and GPU nondeterminism can move CERs by a few hundredths).
+    The CERs are printed next to the ones in results.json as a check."""
+    print(f"--retest --val_predictions_only: {output_dir}: loading {Path(best_path).name}; "
+          f"val session only, results.json unchanged.")
+    pl.seed_everything(0, workers=True)
+    module = EMGModule.load_from_checkpoint(best_path)
+    cers, preds = val_session_cers(module, args)
+    save_predictions(output_dir / "val_predictions.npz", preds)
+    old = (json.load(open(output_dir / "results.json")).get("val_metrics", {})
+           if (output_dir / "results.json").exists() else {})
+    for k in ("val_win/CER", "val_sym/CER"):
+        print(f"{k}: {cers.get(k)} now, {old.get(k)} in results.json")
+    print(f"Saved {output_dir / 'val_predictions.npz'} ({cers['val_session_time_s']} s)")
 
 
 def retest(args, output_dir: Path) -> None:
@@ -504,6 +547,9 @@ def retest(args, output_dir: Path) -> None:
     # The data front end must match what the checkpoint was trained on, so it
     # comes from the run's own config, not from the command line.
     args.sample_rate_hz = saved.get("sample_rate_hz", 2000)
+    if args.val_predictions_only:
+        val_predictions_only(args, output_dir, best_path)
+        return
     old_file = output_dir / "results.json"
     old = json.load(open(old_file)) if old_file.exists() else {}
     prev_file, i = output_dir / "results.prev.json", 1
@@ -577,6 +623,9 @@ def main():
     parser.add_argument("--test_future_frames", type=int, default=124,
                         help="symmetric-context test pass (test_sym/CER): windowed decoding with "
                              "this many extra future frames per window; 0 turns it off")
+    parser.add_argument("--val_predictions_only", action="store_true",
+                        help="--retest only: decode just the val session (windowed and symmetric) "
+                             "and write val_predictions.npz; results.json is left as it is")
     parser.add_argument("--smoke", action="store_true",
                         help="CPU smoke test: 2 train sessions, 2 epochs "
                              "(1 warmup), batch_size=4")
@@ -598,6 +647,8 @@ def main():
         args.output_dir = f"logs/{args.encoder}-s{args.seed}"
     output_dir = Path(args.output_dir)
 
+    if args.val_predictions_only and not args.retest:
+        parser.error("--val_predictions_only needs --retest")
     if args.retest:
         if not output_dir.exists():
             print(f"--retest: {output_dir} does not exist; nothing to do (skipped).")
