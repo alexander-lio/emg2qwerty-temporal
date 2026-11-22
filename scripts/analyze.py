@@ -14,7 +14,10 @@ reporting: nothing here selects a model or a setting.
 Skipped runs: the folders in IGNORE_RUNS (duplicates; extend with --ignore)
 and any folder with a NO_PREDICTIONS.txt marker (its original best checkpoint
 is lost, so its test_predictions.npz, if any, is not from that checkpoint).
-Both are listed in the output and in analysis.md.
+Every other folder that is not analysed is also listed, with the reason
+(missing test_predictions.npz / results.json / config.json, smoke test, no
+windowed predictions): nothing is dropped silently. All of them appear in the
+output and under "Left out" in analysis.md.
 
 Writes to --out:
   tables/*.csv and tables/*.md   one table per analysis (below)
@@ -50,8 +53,14 @@ Analyses
                         paired bootstrap per group, error rate by position
                         inside the 498-frame decoding window (full-session
                         decoding has no windows, so it is the control), and
-                        error rate by minute into the session (drift / length
-                        extrapolation).
+                        error rate by minute into the session, and whether the
+                        full-session excess is a level shift or a drift
+                        (table gap_drift).
+  7. symmetric          symmetric-context minus windowed decoding (same
+                        windows with 124 extra future frames, test_sym in the
+                        npz; runs retested with that mode only), with a paired
+                        bootstrap; its curve is added to the window-position
+                        table and figure.
 
 Error positions. Every target character gets an emission index from its
 key-press time (emission e is stamped at input frame e + 124, frame f covers
@@ -194,6 +203,9 @@ IGNORE_RUNS = {
     "bilstm-s0": "pre-rename duplicate of bilstm-e80-s0",
 }
 NO_PREDICTIONS_MARKER = "NO_PREDICTIONS.txt"   # same name as in scripts/train.py
+# Decoding modes saved in test_predictions.npz (see src/lightning_module.py)
+PHASES = ("test", "test_sym", "test_full")
+PHASE_NAME = {"test": "windowed", "test_sym": "symmetric", "test_full": "full session"}
 
 
 def load_runs(runs_dir: Path, gt: dict, blank: int, labels_to_str, ignore: dict, skipped: list):
@@ -208,11 +220,20 @@ def load_runs(runs_dir: Path, gt: dict, blank: int, labels_to_str, ignore: dict,
             skipped.append((d.name, "no predictions: " + (d / NO_PREDICTIONS_MARKER).read_text().strip()))
             continue
         files = [d / "test_predictions.npz", d / "results.json", d / "config.json"]
-        if not all(f.exists() for f in files):
+        missing = [f.name for f in files if not f.exists()]
+        if missing:
+            if (d / "checkpoints").is_dir() or (d / "results.json").exists() or (d / "config.json").exists():
+                why = f"no {' / '.join(missing)}"
+                if missing == ["test_predictions.npz"]:
+                    why += " (retest it: notebook cell 'runs without test predictions')"
+                skipped.append((d.name, why))
+            else:
+                skipped.append((d.name, "not a run folder"))
             continue
         npz = np.load(files[0])
         res, cfg = json.load(open(files[1])), json.load(open(files[2]))
         if cfg.get("smoke"):
+            skipped.append((d.name, "smoke test"))
             continue
         m = re.fullmatch(r"(.+)-s(\d+)", d.name)
         run = {"name": d.name, "group": m.group(1) if m else d.name,
@@ -220,8 +241,9 @@ def load_runs(runs_dir: Path, gt: dict, blank: int, labels_to_str, ignore: dict,
                "val_cer": res.get("val_metrics", {}).get("val/CER"),
                "test_cer": res.get("test_metrics", {}).get("test/CER"),
                "full_cer": res.get("test_metrics", {}).get("test_full/CER"),
-               "full_status": res.get("test_full", {}).get("status"), "phases": {}}
-        for phase in ("test", "test_full"):
+               "full_status": res.get("test_full", {}).get("status"),
+               "sym_cer": res.get("test_metrics", {}).get("test_sym/CER"), "phases": {}}
+        for phase in PHASES:
             if f"{phase}__target_text" not in npz.files:
                 continue
             target = str(npz[f"{phase}__target_text"])
@@ -233,7 +255,7 @@ def load_runs(runs_dir: Path, gt: dict, blank: int, labels_to_str, ignore: dict,
         if "test" in run["phases"]:
             runs.append(run)
         else:
-            print(f"skipping {d.name}: no windowed test predictions")
+            skipped.append((d.name, "test_predictions.npz has no windowed test predictions"))
     return runs
 
 
@@ -294,12 +316,16 @@ def table_runs(rep, runs, n):
     for r in runs:
         w = rates(r["phases"]["test"], n)
         gap = r["full_cer"] - r["test_cer"] if r["full_cer"] is not None and r["test_cer"] is not None else None
-        rows.append([r["name"], r["seed"], r["val_cer"], r["test_cer"], w["CER"], r["full_cer"], gap,
-                     r["full_status"], w["sub"], w["del"], w["ins"]])
+        sgap = r["sym_cer"] - r["test_cer"] if r["sym_cer"] is not None and r["test_cer"] is not None else None
+        rows.append([r["name"], r["seed"], r["val_cer"], r["test_cer"], w["CER"], r["sym_cer"], sgap,
+                     r["full_cer"], gap, r["full_status"], w["sub"], w["del"], w["ins"]])
     rep.table("runs", "Runs", ["run", "seed", "val CER", "test CER (windowed)", "recomputed",
+                               "test CER (symmetric)", "symmetric - windowed",
                                "test CER (full)", "full - windowed", "full session", "sub", "del", "ins"], rows,
-              "Rates in % of target characters, windowed decoding. 'recomputed' is the CER from the saved "
-              "predictions and must equal the logged test CER.")
+              "Rates in % of target characters; sub/del/ins for windowed decoding. 'recomputed' is the CER from "
+              "the saved predictions and must equal the logged test CER. 'symmetric': the same windows with "
+              "124 extra future frames (1 s) as right context, emissions unchanged (empty: run not retested "
+              "with that mode yet).")
     for r in rows:
         if r[3] is not None and abs(r[3] - r[4]) > 0.01:
             print(f"WARNING: {r[0]}: logged test CER {r[3]} != recomputed {r[4]:.2f}")
@@ -310,11 +336,13 @@ def table_groups(rep, groups, n):
     for g, rs in groups.items():
         sdi = [rates(r["phases"]["test"], n) for r in rs]
         rows.append([g, len(rs), mean_sd([r["val_cer"] for r in rs]), mean_sd([r["test_cer"] for r in rs]),
+                     mean_sd([r["sym_cer"] for r in rs]),
                      mean_sd([r["full_cer"] for r in rs if r["full_status"] == "done"]),
                      mean_sd([s["sub"] for s in sdi]), mean_sd([s["del"] for s in sdi]),
                      mean_sd([s["ins"] for s in sdi])])
     rep.table("groups", "Groups (mean ± sd over seeds)",
-              ["group", "seeds", "val CER", "test CER (windowed)", "test CER (full)", "sub", "del", "ins"], rows,
+              ["group", "seeds", "val CER", "test CER (windowed)", "test CER (symmetric)", "test CER (full)",
+               "sub", "del", "ins"], rows,
               "Substitution / deletion / insertion rates in % of target characters (windowed decoding). "
               "Deletion = target character missed; insertion = extra predicted character. sd uses ddof=1.")
 
@@ -437,53 +465,78 @@ def position_bins(r_phase: dict, gt: dict, positions_of, edges):
     return E, Nn
 
 
-def table_gap(rep, groups, gt, B, seed, plt):
+def decoding_diff_table(rep, groups, gt, B, seed, phase, cer_key, name, title, note):
+    """Per group: <phase> minus windowed test CER for the same checkpoints,
+    per seed and as a paired bootstrap over utterances and seeds."""
     utt = gt["utterance"]
     n_utt = utt.max() + 1
     N = np.bincount(utt, minlength=n_utt).astype(float)
     rows = []
-    with_full = {g: [r for r in rs if "test_full" in r["phases"]] for g, rs in groups.items()}
-    with_full = {g: rs for g, rs in with_full.items() if rs}
-    for g, rs in with_full.items():
-        Ef = np.stack([utterance_errors(r["phases"]["test_full"], utt, n_utt) for r in rs])
+    for g, rs in groups.items():
+        rs = [r for r in rs if phase in r["phases"]]
+        if not rs:
+            continue
+        Ex = np.stack([utterance_errors(r["phases"][phase], utt, n_utt) for r in rs])
         Ew = np.stack([utterance_errors(r["phases"]["test"], utt, n_utt) for r in rs])
-        obs, lo, hi, p = paired_bootstrap(Ef, Ew, N, B, np.random.default_rng(seed), True,
+        obs, lo, hi, p = paired_bootstrap(Ex, Ew, N, B, np.random.default_rng(seed), True,
                                           same_checkpoints=True)
-        per_seed = ", ".join(f"s{r['seed']} {r['full_cer'] - r['test_cer']:+.2f}" for r in rs)
+        per_seed = ", ".join(f"s{r['seed']} {r[cer_key] - r['test_cer']:+.2f}" for r in rs)
         rows.append([g, len(rs), per_seed, obs, lo, hi, fmt(p, 4)])
-    rep.table("gap", "Full-session minus windowed test CER",
-              ["group", "seeds", "per seed", "mean gap (points)", "95% low", "95% high", "p (two-sided)"], rows,
-              "Positive = full-session decoding is worse. Paired bootstrap over utterances and seeds (same "
-              "checkpoint decoded both ways). Runs whose full-session pass was skipped are left out. TDS must "
-              "show exactly 0 (each emission sees only its own 125 frames).")
+    if rows:
+        rep.table(name, title, ["group", "seeds", "per seed", "mean difference (points)", "95% low", "95% high",
+                                "p (two-sided)"], rows, note)
+    else:
+        print(f"{name}: no run has {phase} predictions yet; table skipped")
 
-    # Error rate by position inside the decoding window
+
+def table_gap(rep, groups, gt, B, seed, plt):
+    decoding_diff_table(
+        rep, groups, gt, B, seed, "test_full", "full_cer", "gap", "Full-session minus windowed test CER",
+        "Positive = full-session decoding is worse. Paired bootstrap over utterances and seeds (same "
+        "checkpoint decoded both ways). Runs whose full-session pass was skipped are left out. TDS must "
+        "show exactly 0 (each emission sees only its own 125 frames).")
+    decoding_diff_table(
+        rep, groups, gt, B, seed, "test_sym", "sym_cer", "symmetric",
+        "Symmetric-context minus windowed test CER",
+        "Negative = 1 s of future context after each window helps. Same windows and emitted frames; the "
+        "symmetric mode only adds 124 input frames on the right of each window. Paired bootstrap over "
+        "utterances and seeds (same checkpoint decoded both ways). TDS and UniLSTM must show exactly 0: "
+        "neither looks ahead.")
+
+    # Error rate by position inside the decoding window, for every decoding mode a group has
     edges_w = np.arange(0, WINDOW_EMIT_FRAMES + 50, 50)
     edges_w[-1] = WINDOW_EMIT_FRAMES
     in_window = lambda e: np.asarray(e) % WINDOW_EMIT_FRAMES
     rows, curves = [], {}
-    for g, rs in with_full.items():
-        for phase in ("test", "test_full"):
+    for g, rs in groups.items():
+        for phase in PHASES:
+            rp = [r for r in rs if phase in r["phases"]]
+            if not rp or (phase == "test" and not any(len(r["phases"]) > 1 for r in rs)):
+                continue  # windowed-only groups have no reference row: left out
             E = Nn = 0
-            for r in rs:
+            for r in rp:
                 e, nn = position_bins(r["phases"][phase], gt, in_window, edges_w)
                 E, Nn = E + e, Nn + nn
             rate = 100 * E / np.maximum(Nn, 1)
             curves[(g, phase)] = rate
-            rows.append([g, "windowed" if phase == "test" else "full session"] + [f"{x:.1f}" for x in rate])
+            rows.append([g, PHASE_NAME[phase], len(rp)] + [f"{x:.1f}" for x in rate])
     centers_s = (edges_w[:-1] + edges_w[1:]) / 2 * FRAME_S
     rep.table("gap_window_position", "Error rate by position inside the 498-frame decoding window",
-              ["group", "decoding"] + [f"{a * FRAME_S:.1f}-{b * FRAME_S:.1f} s" for a, b in zip(edges_w[:-1], edges_w[1:])],
+              ["group", "decoding", "seeds"]
+              + [f"{a * FRAME_S:.1f}-{b * FRAME_S:.1f} s" for a, b in zip(edges_w[:-1], edges_w[1:])],
               rows,
               "Errors per 100 target characters, pooled over seeds. Position = emission index mod 498 (window k "
-              "emits frames 498k..498k+497 after 124 frames = 1 s of context). If windowed decoding loses at the "
-              "start of each window (too little past context) its curve is high on the left; the full-session row "
-              "has no windows and serves as the control.")
+              "emits frames 498k..498k+497 after 124 frames = 1 s of past context). Windowed: no future context "
+              "after the last emitted frame. Symmetric: the same windows with 1 s of future context. Full "
+              "session: no windows, the control. A windowed curve that rises at the right end and is flattened "
+              "by the symmetric mode means the model was missing future context there.")
 
     # Error rate by minute into the session
     edges_t = np.arange(0, gt["n_emissions"] + 60 / FRAME_S, 60 / FRAME_S)
     minute = lambda e: np.asarray(e)
-    rows, tcurves = [], {}
+    with_full = {g: [r for r in rs if "test_full" in r["phases"]] for g, rs in groups.items()}
+    with_full = {g: rs for g, rs in with_full.items() if rs}
+    rows, tcurves, drift_rows = [], {}, []
     for g, rs in with_full.items():
         for phase in ("test", "test_full"):
             E = Nn = 0
@@ -492,20 +545,43 @@ def table_gap(rep, groups, gt, B, seed, plt):
                 E, Nn = E + e, Nn + nn
             rate = 100 * E / np.maximum(Nn, 1)
             tcurves[(g, phase)] = (rate, Nn)
-            rows.append([g, "windowed" if phase == "test" else "full session"] + [f"{x:.0f}" for x in rate])
+            rows.append([g, PHASE_NAME[phase]] + [f"{x:.0f}" for x in rate])
+        # Shape of the full-session excess over time: level shift or drift?
+        (rf, nf), (rw, _) = tcurves[(g, "test_full")], tcurves[(g, "test")]
+        ok = nf > 0
+        mins = np.arange(len(rf))[ok]
+        excess, w = (rf - rw)[ok], nf[ok]
+        slope = np.polyfit(mins, excess, 1, w=np.sqrt(w))[0]
+        third = len(mins) // 3
+        first = np.average(excess[:third], weights=w[:third])
+        last = np.average(excess[-third:], weights=w[-third:])
+        drift_rows.append([g, len(rs), np.average(excess, weights=w), first, last, slope, slope * (len(rf) - 1)])
     rep.table("gap_session_time", "Error rate by minute into the test session",
               ["group", "decoding"] + [f"{i}" for i in range(len(edges_t) - 1)], rows,
-              "Errors per 100 target characters per minute of the session, pooled over seeds. A full-session "
-              "curve that drifts up over the session (and a windowed one that does not) points to the RNN state "
-              "degrading over a sequence ~225x longer than its 5 s training windows.")
+              "Errors per 100 target characters per minute of the session, pooled over seeds. The full-session "
+              "minus windowed excess can have two shapes: a level shift (present from minute 0 and roughly "
+              "constant) or a drift (growing over the session). Only a drift would point to the RNN state "
+              "degrading over time; a level shift means full-session decoding is worse everywhere, from the "
+              "start. The next table measures which.")
+    rep.table("gap_drift", "Full-session excess over time: level shift or drift",
+              ["group", "seeds", "mean excess", "first third", "last third", "slope (points / minute)",
+               "slope x session length"], drift_rows,
+              "Excess = full-session minus windowed errors per 100 target characters, per minute bin, pooled over "
+              "seeds. Slope: least-squares line through the per-minute excess (weighted by target characters); "
+              "'slope x session length' is the change it implies from the first to the last minute. Drift: last "
+              "third clearly above the first and a positive slope. Level shift: first and last third about equal "
+              "to the mean excess.")
 
     if plt is None:
         return
-    groups_plotted = list(with_full)
+    groups_plotted = [g for g in groups if (g, "test_sym") in curves or (g, "test_full") in curves]
     fig, axes = plt.subplots(1, len(groups_plotted), figsize=(3.6 * len(groups_plotted), 3), sharey=True, squeeze=False)
+    styles = {"test": dict(marker="o", ls="-"), "test_sym": dict(marker="^", ls="-."),
+              "test_full": dict(marker="s", ls="--")}
     for ax, g in zip(axes[0], groups_plotted):
-        ax.plot(centers_s, curves[(g, "test")], marker="o", ms=3, label="windowed")
-        ax.plot(centers_s, curves[(g, "test_full")], marker="s", ms=3, ls="--", label="full session")
+        for phase in PHASES:
+            if (g, phase) in curves:
+                ax.plot(centers_s, curves[(g, phase)], ms=3, label=PHASE_NAME[phase], **styles[phase])
         ax.set_title(g, fontsize=9)
         ax.set_xlabel("position in window (s after 1 s context)")
     axes[0][0].set_ylabel("errors / 100 target chars")
@@ -513,14 +589,14 @@ def table_gap(rep, groups, gt, B, seed, plt):
     fig.tight_layout()
     fig.savefig(rep.out / "figures" / "gap_window_position.png", dpi=150)
     plt.close(fig)
+    groups_plotted = list(with_full)
     fig, axes = plt.subplots(1, len(groups_plotted), figsize=(3.6 * len(groups_plotted), 3), sharey=True, squeeze=False)
     mins = np.arange(len(edges_t) - 1) + 0.5
     for ax, g in zip(axes[0], groups_plotted):
         for phase, style in (("test", "-"), ("test_full", "--")):
             rate, nn = tcurves[(g, phase)]
             ok = nn > 0
-            ax.plot(mins[ok], rate[ok], ls=style, marker="o", ms=2.5,
-                    label="windowed" if phase == "test" else "full session")
+            ax.plot(mins[ok], rate[ok], ls=style, marker="o", ms=2.5, label=PHASE_NAME[phase])
         ax.set_title(g, fontsize=9)
         ax.set_xlabel("minute into session")
     axes[0][0].set_ylabel("errors / 100 target chars")

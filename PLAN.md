@@ -53,7 +53,7 @@ Same-seed differences in test CER (windowed):
 - TDS - UniLSTM: -2.47, -0.99, -1.02. A fixed 1 s causal window beats an LSTM with unbounded past, at least under windowed decoding, which restarts the LSTM state every 4 s (see the windowed vs full-session analysis item: UniLSTM's full-session CER for seed 0 was 0.6 lower).
 - BiGRU (19.97 ± 0.55) and CNN+BiLSTM (20.34 ± 0.44) sit inside the BiLSTM-TDS range on test, now with three seeds each; neither is separable from BiLSTM (19.84 ± 0.94). The third seeds did not change any ordering: the Transformer's s2 (25.78) is as far behind as s0 and s1. CNN+BiLSTM seed 1 has the lowest val CER of any run (17.21) but a test CER of 19.88, and its seeds span 1.35 points on val (17.21-18.56): one more reason not to rank models on single val numbers. With three seeds, CNN+BiLSTM's val mean (18.01) is 0.21 behind BiLSTM's (17.80), well inside its sd of 0.71.
 - Val and test agree on the ordering of the three key models: BiLSTM (17.80) < TDS (19.05) < UniLSTM (21.23) on val, the same order on test.
-- Full session vs windowed for BiLSTM: +0.67, +9.38, -1.86. The seed-1 jump to 29.63 is the strongest evidence yet for length-extrapolation failure of a bidirectional RNN on an 18.8-minute sequence; the analysis item below tests it.
+- Full session vs windowed for BiLSTM: +0.67, +9.38, -1.86. The seed-1 jump to 29.63 shows that full-session decoding of a bidirectional RNN can break down badly. The analysis item below finds a constant offset from minute 0, not a drift, so it is not evidence that the state degrades over the 18.8 minutes.
 
 ## Stage 1 seed-0 results (2026-11-19)
 
@@ -264,7 +264,7 @@ Dropped from the original list: per-character error vs training frequency (needs
 Seed-0 gaps (full - windowed test CER): TDS 0.00 (identical by construction), BiLSTM +0.67, BiGRU +2.11, CNN+BiLSTM -0.80, UniLSTM -0.59. With one seed, the signs are mixed: the two plain bidirectional RNNs get worse on the whole session, the unidirectional LSTM and the hybrid get better.
 
 Two mechanisms pull in opposite directions, and they should be separated, not averaged:
-1. Length extrapolation. All models are trained on 5 s windows. On the full session an RNN carries its state over 18.8 minutes (140,757 steps), 225 times longer than any training sequence; a bidirectional model also runs its backward pass from the end of the session. Hidden state drifting into regimes never seen in training would make full-session decoding worse, more so for bidirectional models.
+1. Length extrapolation. All models are trained on 5 s windows. On the full session an RNN carries its state over 18.8 minutes (140,757 steps), 225 times longer than any training sequence; a bidirectional model also runs its backward pass from the end of the session. Hidden state moving into regimes never seen in training would make full-session decoding worse, more so for bidirectional models. (Checked below: the excess is constant over the session, not growing, so "degrades over time" is ruled out.)
 2. Window-edge context loss. In windowed decoding every window restarts from zero state with only 124 frames (1 s) of context before its first emission and none after its last. Models that use long context (especially the unidirectional LSTM, which can only look back) lose information at every window start; full-session decoding removes those edges.
 
 Analysis, from saved predictions (`test_predictions.npz`: target text, predicted text and per-frame argmax for both modes; no training needed):
@@ -272,8 +272,48 @@ Analysis, from saved predictions (`test_predictions.npz`: target text, predicted
 - Edge effect: windowed-mode error rate as a function of position inside the 498-frame emitting part of a window (first and last 0.5 s vs the middle). Mechanism 2 predicts more errors near window starts, most for UniLSTM.
 - Drift: full-session error rate against time into the session (e.g. per 1-minute segment), compared with windowed mode on the same segments. Mechanism 1 predicts a full-session excess that grows with time or appears early in the backward direction.
 - Where errors differ: substitutions vs deletions vs insertions for the two modes.
-Implemented in `scripts/analyze.py` (tables `gap`, `gap_window_position`, `gap_session_time`, figures `gap_window_position.png`, `gap_session_time.png`). The full-session row of the window-position table is the control: it has no windows, so any rise at the window start in the windowed row is the edge effect. Stage 1 gaps for BiLSTM over three seeds: +0.67, +9.38, -1.86, so one seed breaks down badly on the full session; the per-minute curve shows whether it degrades progressively (drift) or from the start. The Stage 2e BiLSTM runs add +7.40 (1000 Hz), +4.19 (500 Hz) and -0.13 (250 Hz). Six BiLSTM checkpoints in all: three are 4-9 points worse on the full session, one slightly worse, two level or better. So the breakdown is not one bad seed, but it is not systematic either. TDS is identical at every rate.
+Implemented in `scripts/analyze.py` (tables `gap`, `gap_window_position`, `gap_session_time`, `gap_drift`, figures `gap_window_position.png`, `gap_session_time.png`). The full-session row of the window-position table is the control: it has no windows, so any rise at a window edge in the windowed row is an edge effect. Stage 1 gaps for BiLSTM over three seeds: +0.67, +9.38, -1.86, so one seed breaks down badly on the full session. The Stage 2e BiLSTM runs add +7.40 (1000 Hz), +4.19 (500 Hz) and -0.13 (250 Hz). Six BiLSTM checkpoints in all: three are 4-9 points worse on the full session, one slightly worse, two level or better. So the breakdown is not one bad seed, but it is not systematic either. TDS is identical at every rate.
 The CNN+BiLSTM fits neither mechanism cleanly (bidirectional, yet better on full sessions); if this holds across the analysis, say so rather than forcing it into one story.
+
+**Results of the first analysis run (report/, 2026-11-22):**
+
+Mechanism 1, over time: the full-session excess is a **level shift, not a drift**. The table below comes from `report/tables/gap_session_time.csv` (pooled over seeds, unweighted). The next analyze.py run writes it as table `gap_drift`.
+
+| group | mean excess | minute 0 | minutes 0-5 | minutes 13-18 | slope per minute |
+|---|---|---|---|---|---|
+| bilstm-e80 | +2.79 | +4 | +2.83 | +2.83 | -0.02 |
+| bilstm-sr1000-e80 | +7.16 | +12 | +8.00 | +6.33 | -0.17 |
+| bilstm-sr500-e80 | +4.16 | +9 | +5.00 | +3.33 | -0.16 |
+| bigru-e80 | +0.37 | +3 | +0.83 | -0.17 | -0.08 |
+
+- Every BiLSTM group with an excess has it from minute 0, at about its full size. No group's excess grows over the session; all slopes are about zero or negative.
+- So the report must **not** claim that the RNN state degrades over the session. That shape is absent.
+- What the data allow: full-session decoding of the BiLSTM is worse everywhere, from the start. Two explanations fit a constant offset; with this data I cannot separate them:
+  - the forward state leaves the training regime within the first seconds and stays there;
+  - the backward pass is already off-regime at minute 0, because it starts from the end of the session.
+- State it as "a constant offset whose cause is not identified", not as length extrapolation.
+
+Mechanism 2, window edges:
+- The edge effect sits at the **end** of each window, and only for models that look ahead. BiLSTM, BiGRU and CNN+BiLSTM run 27-36 errors/100 in the last 0.4 s of each window, against about 15-20 mid-window. Their first 0.4 s is mildly raised (18-26).
+- TDS and UniLSTM are flat. The UniLSTM window-start prediction above was wrong: 1 s of past context is enough for it.
+- Cause: a window has 1 s of past context but no future context after its last emitted frame. In training, every labelled key had at least the 100 ms right padding after it. The symmetric-context test below tests this directly.
+
+### Analysis item: symmetric-context test decoding (test only, no training) -- implemented 2026-11-22
+
+Question: is the window-end error spike of the bidirectional models caused by missing future context?
+
+Method:
+- `test_sym/CER` decodes the same windows as `test/CER` (same 498 emitted frames per window, same stride), but each window gets 124 extra input frames (1 s) on the right. Their emissions are dropped, so the only change is 1 s of future context after the last emitted frame.
+- It runs in every test pass (`--test_future_frames 124`, a test-time setting, not part of the run config), so `--retest` adds it to existing runs. The notebook retests every e80 and sampling-rate run.
+- Checked in `tests/check_encoders.py`: identical to plain windowed decoding, bitwise (max diff 0), for TDS and UniLSTM. It differs for BiLSTM, BiGRU, CNN+BiLSTM and the Transformer, and it equals "decode window + 124 frames, keep the first 498" for every encoder, including the last windows where the session runs out of future frames.
+- Reported next to the windowed CER, not instead of it. The headline stays `test/CER`, the decoding that matches the training window layout. The decoding mode is not selected on test.
+
+**Prediction, written before running:**
+1. TDS and UniLSTM: `test_sym/CER` equals `test/CER` exactly, for every seed and sampling rate. This is guaranteed by construction; it checks the plumbing.
+2. BiLSTM, BiGRU, CNN+BiLSTM and the Transformer improve, and the improvement sits in the last 0.4 s of each window. In the window-position table their symmetric curve should be about flat at the mid-window level (15-20 errors/100 instead of 27-36).
+   - Size, roughly: the last bin holds a tenth of the characters and is about 15 points worse, so flattening it is worth about 1.5 points of CER. Somewhat more if the 0.4-0.8 s bin also improves.
+   - The first-bin rise (past side) should stay, since past context is unchanged.
+3. If the bidirectional models improve by about that much, the remaining BiLSTM vs UniLSTM gap (about 2.8 points under windowed decoding) is a lower bound on what future context is worth. The windowed decoding understates it.
 
 ## Budget summary
 

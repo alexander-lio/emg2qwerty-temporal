@@ -38,6 +38,17 @@ on its own 125 input frames. Full-session decoding is also reported, as
 `test_full/CER`, for every encoder that can run it, to show what the
 windowing costs or gains.
 
+Symmetric-context decoding (`test_sym/CER`, test only). A window has 124
+frames (1 s) of past context before its first emission but no future after
+its last, while in training every labelled key had at least the 100 ms of
+right padding after it. With `test_future_frames` = F > 0 (train.py
+--test_future_frames, default 124), the same windows get F extra frames on
+the right; their emissions are dropped. The emitted frames and the stride
+are unchanged, so only the right context differs. For TDS and the
+unidirectional LSTM this is identical to `test/CER` by construction (no
+emission depends on later frames); a difference can only come from encoders
+that look ahead (BiLSTM, BiGRU, CNN+BiLSTM, Transformer).
+
 Full-session decoding of RNNs. cuDNN's LSTM/GRU rejects a 140k-step
 sequence (CUDNN_STATUS_NOT_SUPPORTED), so the full-session forward of RNN
 encoders runs with cuDNN disabled (PyTorch's native GPU kernels accept any
@@ -150,6 +161,10 @@ class EMGModule(pl.LightningModule):
         # a hyperparameter, so not saved in checkpoints.
         self.test_full_budget_s: float | None = 300.0
         self.test_full_info: dict[str, Any] = {}
+        # Symmetric-context test pass ("test_sym"): windowed decoding with
+        # this many extra future frames per window (0 = off). Set by train.py.
+        self.test_future_frames: int = 0
+        self.test_sym_time_s: float | None = None
         # Test predictions for offline error analysis, per phase ("test" =
         # windowed, "test_full"): target text, predicted text, and the
         # per-frame argmax class (uint8; 99 classes), which gives the time of
@@ -161,7 +176,7 @@ class EMGModule(pl.LightningModule):
         self.metrics = nn.ModuleDict(
             {
                 f"{phase}_metrics": metrics.clone(prefix=f"{phase}/")
-                for phase in ["train", "val", "test", "test_full"]
+                for phase in ["train", "val", "test", "test_sym", "test_full"]
             }
         )
 
@@ -180,28 +195,35 @@ class EMGModule(pl.LightningModule):
         x = self.head(x)
         return x
 
-    def forward_windowed(self, inputs: torch.Tensor, batch_size: int = 64) -> torch.Tensor:
+    def forward_windowed(self, inputs: torch.Tensor, batch_size: int = 64,
+                         future: int = 0) -> torch.Tensor:
         """Sliding-window decoding of one long sequence, inputs (T, 1, ...).
 
-        Window k covers input frames [k*498, k*498 + 622) and yields the 498
-        emissions stamped at frames [k*498 + 124, k*498 + 622). Returns
-        T - 124 emissions, the same as forward(). Windows are stacked along
-        the batch dimension only for speed; they do not interact (BatchNorm
-        is in eval mode, everything else is per-sequence).
+        Window k covers input frames [k*498, k*498 + 622 + future) and keeps
+        the 498 emissions stamped at frames [k*498 + 124, k*498 + 622); the
+        emissions of the extra `future` frames are computed and dropped, so
+        they only serve as right context. future=0 is the headline decoding
+        (the training window layout); future=124 is the symmetric-context
+        mode (1 s of past and 1 s of future around every emitting block).
+        Windows near the end of the session get whatever future is left.
+        Returns T - 124 emissions, the same as forward(). Windows are stacked
+        along the batch dimension only for speed; they do not interact
+        (BatchNorm is in eval mode, everything else is per-sequence).
         """
         assert inputs.shape[1] == 1, "windowed decoding expects batch size 1"
+        assert future >= 0
         ctx, emit = self.CONTEXT_FRAMES, self.WINDOW_EMIT_FRAMES
         T = inputs.shape[0]
         starts = list(range(0, T - ctx, emit))
-        full = [s for s in starts if s + ctx + emit <= T]
+        full = [s for s in starts if s + ctx + emit + future <= T]
         outputs = []
         for i in range(0, len(full), batch_size):
             group = full[i : i + batch_size]
-            x = torch.cat([inputs[s : s + ctx + emit] for s in group], dim=1)
-            y = self.forward(x)  # (498, len(group), classes)
+            x = torch.cat([inputs[s : s + ctx + emit + future] for s in group], dim=1)
+            y = self.forward(x)[:emit]  # (498, len(group), classes)
             outputs.append(y.transpose(0, 1).reshape(-1, 1, y.shape[-1]))
-        if len(full) < len(starts):  # shorter last window
-            outputs.append(self.forward(inputs[starts[-1] :]))
+        for s in starts[len(full):]:  # last windows: less (or no) future left
+            outputs.append(self.forward(inputs[s : s + ctx + emit + future])[:emit])
         return torch.cat(outputs, dim=0)
 
     def _is_rnn(self) -> bool:
@@ -268,6 +290,8 @@ class EMGModule(pl.LightningModule):
 
         if phase == "test":
             emissions = self.forward_windowed(inputs)
+        elif phase == "test_sym":
+            emissions = self.forward_windowed(inputs, future=self.test_future_frames)
         elif phase == "test_full":
             emissions = self._forward_full_session(inputs)
         else:  # train, val
@@ -294,7 +318,7 @@ class EMGModule(pl.LightningModule):
         for i in range(N):
             target = LabelData.from_labels(targets_np[: target_lengths_np[i], i])
             metrics.update(prediction=predictions[i], target=target)
-            if phase in ("test", "test_full"):  # batch size 1: one session
+            if phase in ("test", "test_sym", "test_full"):  # batch size 1: one session
                 self.test_outputs[phase] = {
                     "target_text": target.text,
                     "pred_text": predictions[i].text,
@@ -323,6 +347,11 @@ class EMGModule(pl.LightningModule):
         loss = self._step("test", batch)
         self._sync()
         self.test_windowed_time_s = round(time.time() - t0, 1)
+        if self.test_future_frames > 0:
+            t0 = time.time()
+            self._step("test_sym", batch)
+            self._sync()
+            self.test_sym_time_s = round(time.time() - t0, 1)
         self._test_full_step(batch)
         return loss
 
@@ -334,6 +363,10 @@ class EMGModule(pl.LightningModule):
 
     def on_test_epoch_end(self) -> None:
         self._epoch_end("test")
+        if self.test_future_frames > 0:
+            self._epoch_end("test_sym")
+        else:
+            self.metrics["test_sym_metrics"].reset()
         if self.test_full_info.get("status") == "done":
             self._epoch_end("test_full")
         else:

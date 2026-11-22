@@ -95,6 +95,23 @@ def main():
             diff = (win - m(x)).abs().max().item()
             assert diff < 1e-4, diff
             print(f"  tds: windowed decode == full-session decode (max diff {diff:.1e})")
+
+        # Symmetric-context decoding (future=124): same length; must equal the
+        # plain windowed decoding for encoders that do not look ahead, and must
+        # equal "decode window + 124 future frames, keep the first 498" for all.
+        for T in (1500, 2000):   # 2000: the last windows run out of future frames
+            x = torch.randn(T, 1, 2, 16, 33)
+            win = m.forward_windowed(x, batch_size=2)
+            sym = m.forward_windowed(x, batch_size=2, future=CTX)
+            assert sym.shape == (T - CTX, 1, 99), (name, sym.shape)
+            for k, s0 in enumerate(range(0, T - CTX, emit)):
+                ref = m(x[s0 : s0 + CTX + emit + CTX])[:emit]
+                assert torch.allclose(sym[k * emit : k * emit + ref.shape[0]], ref, atol=1e-4)
+            diff = (sym - win).abs().max().item()
+            if name in ("tds", "unilstm"):
+                assert diff < 1e-4, (name, diff)
+        print(f"  symmetric-context decode (+{CTX} future frames) vs windowed: max diff {diff:.1e}"
+              + ("  (no lookahead: identical)" if name in ("tds", "unilstm") else ""))
     print("\nNotes: emission 250 of a 622-frame window sits at input frame 374, so "
           "context limited only by the window shows up as past 374 / future 247.\n"
           "The comparison is bitwise, so any influence counts, however small. "

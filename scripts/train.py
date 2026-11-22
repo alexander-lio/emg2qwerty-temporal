@@ -30,6 +30,13 @@ NO_PREDICTIONS.txt marker (its original best checkpoint is lost). Refuses if
 checkpoints/ holds other checkpoints besides last.ckpt and the best one: that
 happens when a run was restarted in the same folder, and then last.ckpt (which
 names the best checkpoint) may belong to the restart, not the original run.
+`--ckpt <file name>` picks the checkpoint explicitly (no lookup, no check).
+
+Test passes: windowed (`test/CER`, the headline), symmetric-context windowed
+(`test_sym/CER`: the same windows with --test_future_frames extra future
+frames, default 124; 0 turns it off; see src/lightning_module.py), and full
+session (`test_full/CER`). --test_future_frames is a test-time setting, not
+part of the run config, so it can change on --retest.
 """
 
 import argparse
@@ -315,6 +322,19 @@ def build_datasets(
 NO_PREDICTIONS_MARKER = "NO_PREDICTIONS.txt"
 
 
+def checkpoint_best_score(path: str) -> float | None:
+    """Best val CER stored in a checkpoint's own ModelCheckpoint state (at save
+    time, that is its own score, since it was the best so far)."""
+    try:
+        state = torch.load(path, map_location="cpu", weights_only=False)
+        for key, cb in state.get("callbacks", {}).items():
+            if "ModelCheckpoint" in str(key) and cb.get("best_model_score") is not None:
+                return float(cb["best_model_score"])
+    except Exception as e:
+        print(f"could not read the callback state of {path}: {e}")
+    return None
+
+
 def find_best_checkpoint(output_dir: Path) -> tuple[str | None, float | None]:
     """Best-val-CER checkpoint of a run and its val CER, or (None, None).
 
@@ -361,6 +381,7 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
     print(f"Best checkpoint: {best_path}")
     module = EMGModule.load_from_checkpoint(best_path)
     module.test_full_budget_s = args.test_full_budget_s
+    module.test_future_frames = args.test_future_frames
 
     log("validate best checkpoint")
     val_results = trainer.validate(module, val_loader)
@@ -375,6 +396,8 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
         "test_decode_time_s": test_time,
         "test_windowed_time_s": module.test_windowed_time_s,
         "test_full": module.test_full_info,
+        "test_sym": ({"future_frames": args.test_future_frames, "time_s": module.test_sym_time_s}
+                     if args.test_future_frames > 0 else {"status": "off"}),
         "best_checkpoint": best_path,
         "val_metrics": val_results[0] if val_results else {},
         "test_metrics": test_results[0] if test_results else {},
@@ -389,6 +412,8 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
     print(f"\nResults saved to {output_dir / 'results.json'}")
     print(f"Val CER: {results['val_metrics'].get('val/CER', 'N/A')}")
     print(f"Test CER (windowed, headline): {results['test_metrics'].get('test/CER', 'N/A')}")
+    print(f"Test CER (windowed, symmetric context +{args.test_future_frames} future frames): "
+          f"{results['test_metrics'].get('test_sym/CER', 'N/A')}")
     print(f"Test CER (full session): {results['test_metrics'].get('test_full/CER', 'N/A')} "
           f"[{module.test_full_info.get('status')}]")
 
@@ -401,12 +426,21 @@ def retest(args, output_dir: Path) -> None:
         print(f"--retest: {output_dir} is marked as having no predictions "
               f"({marker.read_text().strip()}); nothing to do (skipped).")
         return
-    best_path, best_score = find_best_checkpoint(output_dir)
-    if best_path is None:
-        print(f"--retest: {output_dir} has no best checkpoint; nothing to do (skipped).")
-        return
-    others = sorted(p.name for p in (output_dir / "checkpoints").glob("*.ckpt")
-                    if p.name not in ("last.ckpt", Path(best_path).name))
+    if args.ckpt:   # explicit choice: no lookup, no ambiguity check
+        best_path = Path(args.ckpt)
+        if not best_path.is_absolute():
+            best_path = output_dir / "checkpoints" / best_path.name
+        if not best_path.exists() or best_path.name == "last.ckpt":
+            raise SystemExit(f"--retest --ckpt: {best_path} does not exist or is last.ckpt")
+        best_path, best_score = str(best_path), checkpoint_best_score(best_path)
+        others = []
+    else:
+        best_path, best_score = find_best_checkpoint(output_dir)
+        if best_path is None:
+            print(f"--retest: {output_dir} has no best checkpoint; nothing to do (skipped).")
+            return
+        others = sorted(p.name for p in (output_dir / "checkpoints").glob("*.ckpt")
+                        if p.name not in ("last.ckpt", Path(best_path).name))
     if others:
         raise SystemExit(
             f"--retest: {output_dir}: last.ckpt names {Path(best_path).name} as the best checkpoint, "
@@ -445,7 +479,7 @@ def retest(args, output_dir: Path) -> None:
     )
     # Keep the run-level fields of the original results (training time etc.).
     results = {k: v for k, v in old.items()
-               if k not in ("val_metrics", "test_metrics", "test_full", "best_checkpoint")}
+               if k not in ("val_metrics", "test_metrics", "test_full", "test_sym", "best_checkpoint")}
     results.setdefault("encoder", saved.get("encoder", args.encoder))
     results.setdefault("seed", saved.get("seed", args.seed))
     results.setdefault("max_epochs", saved.get("max_epochs"))
@@ -453,7 +487,8 @@ def retest(args, output_dir: Path) -> None:
     results["front_end"] = front_end(args.sample_rate_hz)
     results["retest"] = {"time": time.strftime("%Y-%m-%d %H:%M:%S"),
                          "git_commit": git_commit_hash(),
-                         "best_val_CER_at_save": best_score}
+                         "best_val_CER_at_save": best_score,
+                         "checkpoint_from": "--ckpt" if args.ckpt else "last.ckpt callback state"}
     if old:
         old_file.replace(prev_file)
     evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loader, results)
@@ -486,6 +521,12 @@ def main():
                         help="no training: load the best checkpoint of an existing run, "
                              "rerun validation + test, write results.json and "
                              "test_predictions.npz (old results.json -> results.prev.json)")
+    parser.add_argument("--ckpt", type=str, default=None,
+                        help="--retest only: evaluate this checkpoint (file name in the run's "
+                             "checkpoints/ folder) instead of the one last.ckpt names as best")
+    parser.add_argument("--test_future_frames", type=int, default=124,
+                        help="symmetric-context test pass (test_sym/CER): windowed decoding with "
+                             "this many extra future frames per window; 0 turns it off")
     parser.add_argument("--smoke", action="store_true",
                         help="CPU smoke test: 2 train sessions, 2 epochs "
                              "(1 warmup), batch_size=4")

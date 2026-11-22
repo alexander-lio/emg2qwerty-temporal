@@ -92,9 +92,14 @@ Each run directory holds:
 - `checkpoints/`: `last.ckpt` and the best-val-CER checkpoint
 - `csv/version_N/metrics.csv`: loss, CER, learning rate and seconds per epoch
   (one `version_N` per start; N > 0 means the run was resumed)
-- `results.json`: validation and test metrics of the best-val-CER checkpoint
+- `results.json`: validation and test metrics of the best-val-CER checkpoint:
+  `test/CER` (windowed, the headline), `test_sym/CER` (the same windows with
+  1 s of extra future context) and `test_full/CER` (whole session at once)
 - `test_predictions.npz`: target text, predicted text and per-frame argmax
-  for windowed and full-session test decoding (input to `scripts/analyze.py`)
+  for each of those three decodings (input to `scripts/analyze.py`)
+
+`report/` holds the output of `scripts/analyze.py` on the reported runs
+(tables, figures, `analysis.md`).
 
 A run resumes from `last.ckpt` if its directory already exists, but only if
 `config.json` matches the requested configuration. A changed configuration

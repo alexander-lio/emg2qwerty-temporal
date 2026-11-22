@@ -6,6 +6,6 @@ logs/
 *.egg-info/
 .eggs/
 *.ckpt
-runs.csv
+/runs.csv
 .DS_Store
 third_party/

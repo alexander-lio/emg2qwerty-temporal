@@ -1,6 +1,6 @@
 # HANDOFF (read this first)
 
-State as of 2026-11-21. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
+State as of 2026-11-22. Read this, then `PLAN.md`, then `../claude_code_prompt.md` (the full brief, including rubric and quality bar), then continue from "Next steps".
 
 ## Layout (verified)
 
@@ -101,11 +101,29 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 - **Left out of summary(), missing_predictions() and analyze.py:** `bilstm-s0` (pre-rename duplicate of bilstm-e80-s0; `IGNORE_RUNS` in the notebook and in analyze.py, `--ignore` for more) and any run with `NO_PREDICTIONS.txt`. analyze.py prints them and lists them at the top of analysis.md. summary() has a new 'predictions' column (yes / missing / no (checkpoint lost)).
 - The notebook's analysis cell adds the pairs bilstm-sr1000-e80:bilstm-e80, bilstm-sr250-e80:bilstm-e80 and tds-sr250-e80:tds-e80. These are single-seed groups (checked on synthetic runs: tables work, sd blank).
 
+## First real analysis; symmetric-context decoding (2026-11-22)
+
+- **report/ committed.** It is the first analyze.py run on real predictions, copied from Drive. bigru-e80-s0 went down the "checkpoint gone" branch of the repair cell (best checkpoint epoch=76 lost), so it is marked NO_PREDICTIONS; its original results.json is restored.
+- **unilstm-e80-s0 and cnn-rnn-e80-s0 are missing from report/ with no reason given.** The old analyze.py dropped folders without test_predictions.npz silently. Their Drive folders could not be checked from here.
+  - Now analyze.py lists every skipped folder with its reason.
+  - A notebook cell ("unilstm-e80-s0 and cnn-rnn-e80-s0") shows each folder and the end of train.log. It retests with `--ckpt <best checkpoint named in results.json>`, which also avoids the restart problem, and checks that val CER is unchanged. If that checkpoint is gone, it writes NO_PREDICTIONS.txt with the reason.
+- **`--ckpt` for `--retest`:** evaluates a named checkpoint and skips the last.ckpt lookup and the ambiguity guard. results.json records `retest.checkpoint_from`.
+- **Symmetric-context test decoding (`test_sym/CER`).**
+  - Why: the window-position table shows the window-end spike (last 0.4 s) for the bidirectional models only.
+  - What: `forward_windowed(future=124)` decodes the same windows with 1 s of extra right context and keeps the same emissions.
+  - It runs in every test pass (`--test_future_frames`, default 124; not in config.json, so resume is unaffected) and is saved as `test_sym` in test_predictions.npz.
+  - Checked: `tests/check_encoders.py` gives max diff 0 vs windowed for TDS and UniLSTM, differences for the other four, and correct handling of the last windows. A CPU retest of two smoke runs (BiLSTM with `--ckpt`, TDS) writes test_sym metrics and npz entries.
+  - The prediction is in PLAN.md, written before running.
+  - In the outputs: summary() has a 'test CER (symmetric)' column. analyze.py adds columns in runs/groups, a `symmetric` bootstrap table, a symmetric row in the window-position table and figure, and a `gap_drift` table.
+- **Level shift, not drift:** the full-session BiLSTM excess is there from minute 0 and does not grow (PLAN.md, the analysis item). The wording in analyze.py and report/analysis.md is fixed. analysis.md has a hand-added level-shift table until the next regeneration. Do not write "state degrades over time" in the report.
+
 ## Next steps, in order
 
-1. In Colab: pull, rerun the setup and run-helper cells, then run the bigru-e80-s0 repair cell. Check that it prints OK for val/test/full (or that it took the "checkpoint gone" branch).
-2. Run the analysis cell (section 4). Check the 'recomputed' column of the runs table equals the logged test CER, and that "left out" lists bilstm-s0 (and bigru-e80-s0 only if its checkpoint was gone). Copy the output folder into `report/` and commit it.
-3. Then the report.
+1. In Colab: pull, then rerun the setup and run-helper cells.
+2. Run the unilstm/cnn-rnn seed-0 cell. Check that val CER is unchanged, or that the run is marked with a reason.
+3. Run the symmetric-context cell (retests every e80 and sampling-rate run; a few minutes each). Check that TDS and UniLSTM show 0.00 for symmetric - windowed.
+4. Rerun the analysis cell, copy the output into `report/` (this replaces the hand-added level-shift note with the generated `gap_drift` table), and commit it. Compare the symmetric results with the prediction in PLAN.md.
+5. Then the report.
 
 ## Open questions / issues
 
