@@ -34,16 +34,16 @@ greedy CTC decoding. Checkpoint selected by best val/CER. Run names are
 
 ## Stage 1 results, all seeds (2026-11-20; third seeds of BiGRU, CNN+BiLSTM, Transformer 2026-11-21)
 
-80 epochs, peak lr 1e-3, best-val-CER checkpoint, greedy decoding. Test CER windowed is the headline. Mean ± sd over seeds (sd with ddof=1). Val CER per seed: BiLSTM 17.59 / 18.19 / 17.61, TDS 18.92 / 19.41 / 18.83, UniLSTM 20.98 / 21.25 / 21.47, BiGRU 18.61 / 19.05 / ?, CNN+BiLSTM 18.56 / 17.21 / ?, Transformer 23.81 / 24.70 / ?. The val means of these three models cover seeds 0-1 only until the seed-2 val CERs are filled in (from summary()).
+80 epochs, peak lr 1e-3, best-val-CER checkpoint, greedy decoding. Test CER windowed is the headline. Mean ± sd over seeds (sd with ddof=1). Val CER per seed: BiLSTM 17.59 / 18.19 / 17.61, TDS 18.92 / 19.41 / 18.83, UniLSTM 20.98 / 21.25 / 21.47, BiGRU 18.61 / 19.05 / 19.10, CNN+BiLSTM 18.56 / 17.21 / 18.25, Transformer 23.81 / 24.70 / 24.57.
 
 | Model       | Seeds | Val CER                | Test CER windowed (per seed)              | Mean ± sd     | Test CER full session (per seed)     |
 |-------------|-------|------------------------|-------------------------------------------|---------------|--------------------------------------|
 | BiLSTM      | 3     | 17.80 ± 0.34           | 20.51, 20.25, 18.76                       | 19.84 ± 0.94  | 21.18, 29.63, 16.90                  |
-| BiGRU       | 3     | 18.83 ± 0.31 (s0-s1)   | 19.65, 19.65, 20.60                       | 19.97 ± 0.55  | 21.76 (s0)                           |
-| CNN+BiLSTM  | 3     | 17.89 ± 0.95 (s0-s1)   | 20.40, 19.88, 20.75                       | 20.34 ± 0.44  | 19.60 (s0)                           |
+| BiGRU       | 3     | 18.92 ± 0.27           | 19.65, 19.65, 20.60                       | 19.97 ± 0.55  | 21.76 (s0)                           |
+| CNN+BiLSTM  | 3     | 18.01 ± 0.71           | 20.40, 19.88, 20.75                       | 20.34 ± 0.44  | 19.60 (s0)                           |
 | TDS         | 3     | 19.05 ± 0.31           | 20.55, 21.79, 21.09                       | 21.14 ± 0.62  | = windowed (all 3)                   |
 | UniLSTM     | 3     | 21.23 ± 0.25           | 23.02, 22.78, 22.11                       | 22.64 ± 0.47  | 22.43 (s0)                           |
-| Transformer | 3     | 24.26 ± 0.63 (s0-s1)   | 25.65, 25.33, 25.78                       | 25.59 ± 0.23  | skipped (O(T^2))                     |
+| Transformer | 3     | 24.36 ± 0.48           | 25.65, 25.33, 25.78                       | 25.59 ± 0.23  | skipped (O(T^2))                     |
 
 bigru-e80-s0: the numbers above are its original results (val 18.61, test 19.65, full 21.76). A retest on 2026-11-21 loaded the checkpoint of an accidental restart in the same folder (epoch 1, CER 100); the notebook's repair cell restores it (HANDOFF.md). Until that has run, its test_predictions.npz is not usable.
 
@@ -51,7 +51,7 @@ Same-seed differences in test CER (windowed):
 - BiLSTM - UniLSTM: -2.51, -2.53, -3.35. Every seed, about 2.8 points: future context is worth something, and this is the most solid claim so far.
 - BiLSTM - TDS: -0.04, -1.54, -2.33. Mean -1.3, but one seed is a tie; the paired bootstrap (`scripts/analyze.py`) decides whether to call it.
 - TDS - UniLSTM: -2.47, -0.99, -1.02. A fixed 1 s causal window beats an LSTM with unbounded past, at least under windowed decoding, which restarts the LSTM state every 4 s (see the windowed vs full-session analysis item: UniLSTM's full-session CER for seed 0 was 0.6 lower).
-- BiGRU (19.97 ± 0.55) and CNN+BiLSTM (20.34 ± 0.44) sit inside the BiLSTM-TDS range on test, now with three seeds each; neither is separable from BiLSTM (19.84 ± 0.94). The third seeds did not change any ordering: the Transformer's s2 (25.78) is as far behind as s0 and s1. CNN+BiLSTM seed 1 has the lowest val CER of any run (17.21) but a test CER of 19.88, and its two seeds differ by 1.35 on val: one more reason not to rank models on single val numbers.
+- BiGRU (19.97 ± 0.55) and CNN+BiLSTM (20.34 ± 0.44) sit inside the BiLSTM-TDS range on test, now with three seeds each; neither is separable from BiLSTM (19.84 ± 0.94). The third seeds did not change any ordering: the Transformer's s2 (25.78) is as far behind as s0 and s1. CNN+BiLSTM seed 1 has the lowest val CER of any run (17.21) but a test CER of 19.88, and its seeds span 1.35 points on val (17.21-18.56): one more reason not to rank models on single val numbers. With three seeds, CNN+BiLSTM's val mean (18.01) is 0.21 behind BiLSTM's (17.80), well inside its sd of 0.71.
 - Val and test agree on the ordering of the three key models: BiLSTM (17.80) < TDS (19.05) < UniLSTM (21.23) on val, the same order on test.
 - Full session vs windowed for BiLSTM: +0.67, +9.38, -1.86. The seed-1 jump to 29.63 is the strongest evidence yet for length-extrapolation failure of a bidirectional RNN on an 18.8-minute sequence; the analysis item below tests it.
 
@@ -204,20 +204,19 @@ character to left or right hand.
 
 Results (seed 0; the 2000 Hz points are tds-e80-s0 and bilstm-e80-s0 from Stage 1). Δ = against the same model's 2000 Hz seed-0 run. Parameters: the first MLP layer shrinks by (528 - inputs) x 384 per band, two bands.
 
-| Rate    | TDS params | TDS test (windowed = full) | Δ     | BiLSTM params | BiLSTM test windowed | Δ     | BiLSTM full session | Full - windowed |
-|---------|------------|----------------------------|-------|---------------|----------------------|-------|---------------------|-----------------|
-| 2000 Hz | 5,293,315  | 20.55                      |       | 4,135,331     | 20.51                |       | 21.18               | +0.67           |
-| 1000 Hz | 5,096,707  | 20.40                      | -0.15 | 3,938,723     | 18.02                | -2.49 | 25.42               | +7.40           |
-| 500 Hz  | 4,998,403  | 21.87                      | +1.32 | 3,840,419     | 19.04                | -1.47 | 23.23               | +4.19           |
-| 250 Hz  | 4,949,251  | 24.21                      | +3.66 | 3,791,267     | 22.09                | +1.58 | 21.96               | -0.13           |
+| Rate    | TDS params | TDS val | Δ val | TDS test (windowed = full) | Δ test | BiLSTM params | BiLSTM val | Δ val | BiLSTM test windowed | Δ test | BiLSTM full session | Full - windowed |
+|---------|------------|---------|-------|----------------------------|--------|---------------|------------|-------|----------------------|--------|---------------------|-----------------|
+| 2000 Hz | 5,293,315  | 18.92   |       | 20.55                      |        | 4,135,331     | 17.59      |       | 20.51                |        | 21.18               | +0.67           |
+| 1000 Hz | 5,096,707  | 18.17   | -0.75 | 20.40                      | -0.15  | 3,938,723     | 16.95      | -0.64 | 18.02                | -2.49  | 25.42               | +7.40           |
+| 500 Hz  | 4,998,403  | 18.90   | -0.02 | 21.87                      | +1.32  | 3,840,419     | 17.90      | +0.31 | 19.04                | -1.47  | 23.23               | +4.19           |
+| 250 Hz  | 4,949,251  | 22.88   | +3.96 | 24.21                      | +3.66  | 3,791,267     | 21.71      | +4.12 | 22.09                | +1.58  | 21.96               | -0.13           |
 
-Val CERs of the six runs: not filled in yet (from summary()). They matter for the reading: if val shows the same BiLSTM dip at 1000 Hz, it is less likely to be test noise.
-
-Reading (one seed per rate; the noise floor is the Stage 1 test sd, 0.62 for TDS and 0.94 for BiLSTM):
-- **1000 Hz costs nothing.** TDS -0.15 (noise), BiLSTM -2.49. Content above 500 Hz is not needed by either model, as expected for sEMG.
-- **TDS degrades from 500 Hz down:** +1.32 at 500 Hz (about 2 sd), +3.66 at 250 Hz. So the 125-500 Hz band carries information TDS uses.
-- **BiLSTM is still no worse at 500 Hz** (-1.47) and loses only at 250 Hz (+1.58 against seed 0, +2.25 against its three-seed mean 19.84).
-- **The BiLSTM gains at 1000 and 500 Hz are not a claim.** bilstm-e80-s0 is the worst of its three 2 kHz seeds (20.51; the others 20.25 and 18.76). Against the three-seed mean the gains shrink to -1.82 and -0.80, and 18.02 is only 0.74 below the best 2 kHz seed. One seed cannot separate "the high-frequency bins are noise to the BiLSTM" or "the smaller MLP regularises" (confound 1) from seed luck. Report: "no measurable loss down to 500 Hz for BiLSTM, 1000 Hz for TDS; both lose at 250 Hz."
+Reading (one seed per rate). The noise floor is the Stage 1 seed sd: on val 0.31 for TDS and 0.34 for BiLSTM; on test 0.62 and 0.94. As everywhere, val is the split the reading leans on; test is reported next to it.
+- **250 Hz is a clear loss for both models, on both splits.** Val +3.96 (TDS) and +4.12 (BiLSTM), more than 10 val sd. Test +3.66 and +1.58 (+2.25 against BiLSTM's three-seed mean of 19.84). The 125-250 Hz band carries information both models use.
+- **1000 Hz costs nothing.** Both splits put both models level or slightly better: val -0.75 and -0.64, test -0.15 and -2.49. Content above 500 Hz is not needed, as expected for sEMG. The val gains are about 2 val sd. Against the three-seed val means (TDS 19.05, BiLSTM 17.80) they are -0.88 and -0.85. That is suggestive, but one seed cannot separate "the high bins are noise" or "the smaller MLP regularises" (confound 1) from seed luck, so it is not claimed as an improvement.
+- **500 Hz: no loss on val; the splits disagree on test.** Val is flat for both: TDS -0.02, BiLSTM +0.31, within 1 sd. Test moves in opposite directions: TDS +1.32, BiLSTM -1.47, both within about 2 test sd. Read as no clear effect at 500 Hz.
+- **The big BiLSTM test gain at 1000 Hz (-2.49) is mostly a test-split effect.** Val shows only -0.64. Also, bilstm-e80-s0 is the worst of BiLSTM's three 2 kHz seeds on test (20.51, against 20.25 and 18.76), and 18.02 is only 0.74 below the best of them.
+- **Report:** "Downsampling to 500 Hz (Nyquist 250 Hz) causes no measurable loss for either model; at 250 Hz (Nyquist 125 Hz) both lose about 4 points of val CER. The threshold lies between 125 and 250 Hz of bandwidth."
 - **BiLSTM full-session gaps are +7.40, +4.19, -0.13** at 1000, 500 and 250 Hz. They are as erratic as the 2 kHz seeds (+0.67, +9.38, -1.86), so they say nothing about rate. They add four more examples of the full-session instability of the bidirectional LSTM, for the analysis item below.
 - **Windowed vs full for TDS** is identical at every rate, as by construction.
 - Paired bootstrap of each lower rate against the 2 kHz group (`--pairs` in the notebook's analysis cell): the same-seed s0 row is the like-for-like comparison; the utterance interval covers test noise only, not seed noise.

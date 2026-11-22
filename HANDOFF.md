@@ -86,7 +86,7 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 
 ## Stage 2 and third seeds done; bigru-e80-s0 broken by a retest (2026-11-21)
 
-- All training is done. Sampling rate, seed 0, windowed test: TDS 20.55 / 20.40 / 21.87 / 24.21 at 2000 / 1000 / 500 / 250 Hz (full = windowed); BiLSTM 20.51 / 18.02 / 19.04 / 22.09 (full session 21.18 / 25.42 / 23.23 / 21.96). Third seeds: bigru-e80-s2 20.60, cnn-rnn-e80-s2 20.75, xfmr-e80-s2 25.78. Tables and reading in PLAN.md (Stage 1 table, "Stage 2e"). The val CERs of these nine runs were not passed on yet: fill them in from summary().
+- All training is done. Sampling rate, seed 0, windowed test: TDS 20.55 / 20.40 / 21.87 / 24.21 at 2000 / 1000 / 500 / 250 Hz (full = windowed); BiLSTM 20.51 / 18.02 / 19.04 / 22.09 (full session 21.18 / 25.42 / 23.23 / 21.96). Third seeds: bigru-e80-s2 20.60, cnn-rnn-e80-s2 20.75, xfmr-e80-s2 25.78. Tables and reading in PLAN.md (Stage 1 table, "Stage 2e"). Val, sampling rate: TDS 18.92 / 18.17 / 18.90 / 22.88, BiLSTM 17.59 / 16.95 / 17.90 / 21.71. Val, s2: bigru 19.10, cnn-rnn 18.25, xfmr 24.57. On val, 500 Hz is flat for both models and 250 Hz costs about 4 points. The test-only changes at 500 Hz (TDS +1.32, BiLSTM -1.47) and the BiLSTM test gain at 1000 Hz (-2.49, val only -0.64) are not claimed.
 - **bigru-e80-s0 broke.** It was the run that once restarted training by accident in its own folder, so `checkpoints/` held the original best checkpoint plus the restart's `epoch=1` checkpoint and a `last.ckpt` whose ModelCheckpoint state names `epoch=1` as best. The "runs without test predictions" retest trusted last.ckpt and wrote val/test CER 100 (best epoch 1). The original results (18.61 / 19.65 / 21.76) are in results.prev.json, which also names the original best checkpoint.
 - **Repair cell** (notebook, before section 4). It lists checkpoints/ (epoch, step, stored best val CER, mtime) and checks results.prev.json says val 18.61. Then:
   - If the original checkpoint is there and the other files are the restart's (epoch ≤ 1, last.ckpt older than the original best epoch): backs up results.prev.json as results.orig.json, moves the bad results.json/npz aside as `*.bad.*`, restores results.prev.json as results.json (so the retest keeps the original training fields), deletes the epoch=1 checkpoint and last.ckpt, retests, and checks val/test/full against 18.61 / 19.65 / 21.76.
@@ -105,8 +105,7 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 
 1. In Colab: pull, rerun the setup and run-helper cells, then run the bigru-e80-s0 repair cell. Check that it prints OK for val/test/full (or that it took the "checkpoint gone" branch).
 2. Run the analysis cell (section 4). Check the 'recomputed' column of the runs table equals the logged test CER, and that "left out" lists bilstm-s0 (and bigru-e80-s0 only if its checkpoint was gone). Copy the output folder into `report/` and commit it.
-3. Fill in the val CERs of the six sampling-rate runs and the three s2 runs in PLAN.md.
-4. Then the report.
+3. Then the report.
 
 ## Open questions / issues
 
