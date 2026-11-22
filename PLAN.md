@@ -377,6 +377,37 @@ If instead the first-bin rise is mainly substitutions and deletions, and repeats
 5. bilstm-e80-s1: less gain than s0 and s2, if part of its first-bin damage comes from the longer window rather than duplicates.
 6. The val sweep: about flat from 8 to 16 frames; at 25 frames it starts removing genuine doubles on TDS and UniLSTM.
 
+**Results of the final analysis (report/, 2026-11-22). The analysis is frozen after this run.**
+
+Runs that could not be retested. Their best checkpoints were deleted in a Drive cleanup, and the Drive trash was already emptied: bilstm-sr1000-e80-s0, bilstm-sr500-e80-s0, cnn-rnn-e80-s1, tds-e80-s2, tds-sr1000-e80-s0, tds-sr500-e80-s0, xfmr-e80-s1. Their windowed and full-session test CERs, val CER and test predictions are intact (they are in every windowed table). They have no symmetric decoding, no val-session decoding and no boundary-rule numbers. So the symmetric and boundary tables use a subset of seeds: TDS s0, s1; BiGRU s1, s2; BiLSTM s0-s2; CNN+BiLSTM s2; Transformer s0, s2; UniLSTM s1, s2; BiLSTM 250 Hz s0; TDS 250 Hz s0. Three further runs have no predictions at all (bigru-e80-s0, cnn-rnn-e80-s0, unilstm-e80-s0; best checkpoints lost earlier). Their CERs stand in the Stage 1 table. In the error-analysis tables, BiGRU, CNN+BiLSTM and UniLSTM are therefore two-seed groups.
+
+The fragility test above (bilstm-sr1000 and bilstm-sr500 should gain less from symmetric context) **cannot be run**: both are among the seven. The link between symmetric and full-session fragility rests on bilstm-e80-s1 alone, plus bilstm-sr250 as the one consistent counter-case.
+
+Boundary analysis, prediction vs result (tables `window_position_sdi`, `boundary_repeats`, `boundary_rule`; test unless noted):
+
+| # | Prediction | Result | Verdict |
+|---|---|---|---|
+| 1 | First 0.4 s: the symmetric rise is almost all insertions; sub and del change by < 1 | BiGRU: ins 3.2 -> 12.4 (+9.2), del 9.0 -> 3.0 (-6.0), sub +1.1, net +4.3. BiLSTM: ins 2.1 -> 8.0 (+5.9), del 9.4 -> 4.4 (-5.0), sub 11.7 -> 15.4 (+3.7) | Partly wrong. Insertions do carry the rise. But symmetric decoding also removes about 5-6 deletions/100 at the window start, so it converts start-of-window deletions into insertions rather than only adding insertions. BiLSTM substitutions also rise. |
+| 2 | Last 0.4 s: the removed excess is mostly deletions | BiGRU del 22.0 -> 3.9, BiLSTM 23.5 -> 3.7; sub and ins change by < 2 | Held. |
+| 3 | Cross-boundary repeats within 12 frames: symmetric well above windowed and full session, about 7 per 100 boundaries, mostly insertions | BiGRU 5.85 per 100 (windowed 0.00, full 0.00), 85% with one copy an insertion; BiLSTM 2.25 (0.24, 0.47), 79%. Val: 7.55 vs 0.47 and 6.29 vs 0.31, 81-88%. But many more repeats at 13-25 frames: BiGRU 7.80 (windowed 0.18, full 0.35), BiLSTM 4.61 (0.47, 1.06) | Duplicates confirmed. The gap assumption was wrong: the two copies are often 100-200 ms apart, not "a few frames". |
+| 4 | TDS and UniLSTM identical between windowed and symmetric | Identical in every row | Held. |
+
+Boundary rule (gap 12 frames, fixed in advance), prediction vs result:
+
+| # | Prediction | Result | Verdict |
+|---|---|---|---|
+| 1 | BiGRU and BiLSTM: rule - symmetric about -0.3 to -0.4, test and val; first bin back to about its windowed level (BiGRU about 27, BiLSTM about 23) | BiGRU -0.31 test [-0.50, -0.17], val -0.30. BiLSTM -0.11 test [-0.20, -0.04], val -0.26. First bin after the rule: BiGRU 27.7, BiLSTM 26.8 | Held for BiGRU. BiLSTM below the range on test and its first bin stays raised. |
+| 2 | Symmetric + rule - windowed: about -1.4 to -1.7 for BiGRU | 18.50 - 20.13 = -1.63 (s1, s2) | Held. |
+| 3 | TDS, UniLSTM cost at most 0.05 | 0.00 on test and val | Held. |
+| 4 | CNN+BiLSTM, Transformer about 0 | 0.00 | Held. |
+| 5 | bilstm-e80-s1 gains less than s0 and s2 | s0 -0.06, s1 -0.11, s2 -0.15 (val -0.20, -0.24, -0.33) | Not held; s1 is in between. |
+| 6 | Val sweep about flat from 8 to 16 frames | BiGRU val -0.07 / -0.30 / -0.53 / -0.61 at 8 / 12 / 16 / 25 frames; BiLSTM -0.08 / -0.26 / -0.36 / -0.43. TDS/UniLSTM cost at 25 frames: +0.01 / +0.02 | Wrong. The gain keeps growing to 25 frames, consistent with result 3. Genuine doubles cost almost nothing even at 25 frames. |
+
+Reading for the report:
+- The window-edge mechanism is confirmed end to end. Windowed decoding of bidirectional RNNs loses keystrokes at the end of each window (deletions). Giving the window 1 s of future context recovers them, but window k+1 often emits the same keystroke again, 0.1-0.2 s later than window k did. The pre-registered 12-frame rule removes only part of these (-0.31 BiGRU, -0.11 BiLSTM on test).
+- Val suggests that a 16-25 frame gap would remove more (BiGRU val -0.53 to -0.61) at no cost to TDS/UniLSTM. That was not tested on test, and it is not claimed. The report states the pre-registered result and the val sensitivity.
+- A rule on the decoded text is a patch. The clean fix is to stitch windows on the frame posteriors in an overlap region, or to train with windows whose future context matches the decoding. That goes in future work.
+
 ## Budget summary
 
 Colab units (L4) were the budget until 2026-11-19; the remaining budget is now about 25 T4 GPU-hours, planned in "T4 plan" above. Spent so far: tds-s0 (40 epochs), tds-e80-s0, the crashed bilstm-s0, and seed 0 of all six models at 80 epochs (L4 and T4).

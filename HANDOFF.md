@@ -138,6 +138,17 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 - **val_predictions.npz.** Every retest now writes the val session predictions, windowed and symmetric, for the val side of the boundary rule. `--retest --val_predictions_only` (notebook: `run(name, retest=True, val_only=True)`) writes only that file and leaves results.json alone, so already-retested runs do not get their test numbers re-decoded. CPU smoke tests OK for both paths.
 - `emg2qwerty_report/` (a copy of the Drive output that landed in the repo) is gitignored. It is identical to report/ and can be deleted.
 
+## Final analysis and report draft (2026-11-22, night)
+
+- **Final report/ committed; the analysis is frozen.** Boundary results against the predictions are in PLAN.md ("Results of the final analysis"). Duplicates are confirmed. The pre-registered 12-frame rule gives -0.31 (BiGRU) and -0.11 (BiLSTM) on test, and costs TDS/UniLSTM nothing. Many duplicates are 13-25 frames apart.
+- **Seven runs could not be re-decoded** (best checkpoints deleted, Drive trash empty): bilstm-sr1000, bilstm-sr500, cnn-rnn-s1, tds-e80-s2, tds-sr1000, tds-sr500, xfmr-s1. Their windowed/full CERs and predictions are intact. The listing is in PLAN.md, the paper (Methods, Statistics) and report/paper/CLAIMS.md. The planned fragility test (sr1000/sr500) could not be run.
+- **Report draft: report/paper/.**
+  - `main.tex` uses the NeurIPS 2024 style with [final]. Build with `tectonic main.tex`; the figures come from `python report/paper/make_figures.py`, run from the repo root (needs matplotlib).
+  - `CLAIMS.md` lists every claim with its exact numbers and source; each claim in main.tex has a `% src:` comment.
+  - The main text is about 5.7 pages, under the 7-page limit.
+  - Contribution and AI Usage are red placeholders for Alexander.
+  - The footer notice is changed from "NeurIPS 2024" to the course name (in main.tex; the .sty is unchanged).
+
 ## Next steps, in order
 
 **Analysis freeze (Alexander, 2026-11-22):** after the Colab run below, the analysis is frozen: no new experiments, decoding modes or tables. Step 4's report/ is the final analysis; whatever its tables show (including predictions that turn out wrong) goes into the report as it is. Next is the report draft.
@@ -147,7 +158,7 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 2. Run the symmetric-context cell. Check its plan: the runs listed above should show "full retest", and the runs already done should show "val predictions only". Rerun the cell after a disconnect.
 3. Check that TDS and UniLSTM show 0.00 on both splits for the new runs, and that bilstm-sr500/sr1000 match the fragility prediction in PLAN.md.
 4. Rerun the analysis cell, copy the output into `report/`, commit it. Compare `window_position_sdi`, `boundary_repeats` and `boundary_rule` with the predictions in PLAN.md (boundary analysis section).
-5. Freeze. Then the report draft.
+5. Freeze (done). Report draft in report/paper/: Alexander reviews CLAIMS.md and writes the Contribution and AI Usage statements.
 
 ## Open questions / issues
 

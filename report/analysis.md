@@ -21,7 +21,7 @@ Rates in % of target characters; sub/del/ins for windowed decoding. 'recomputed'
 | cnn-rnn-e80-s1 | 1 | 17.21 |  |  |  | 19.88 | 19.88 |  |  | 18.93 | -0.95 | done | 13.25 | 4.93 | 1.71 |
 | cnn-rnn-e80-s2 | 2 | 18.25 | 18.19 | 17.22 | -0.97 | 20.75 | 20.75 | 19.90 | -0.84 | 19.41 | -1.34 | done | 13.25 | 5.62 | 1.88 |
 | tds-e80-s0 | 0 | 18.92 | 18.90 | 18.90 | 0.00 | 20.55 | 20.55 | 20.55 | 0.00 | 20.55 | 0.00 | done | 14.11 | 4.50 | 1.95 |
-| tds-e80-s1 | 1 | 19.41 |  |  |  | 21.79 | 21.79 |  |  | 21.79 | 0.00 | done | 14.46 | 5.23 | 2.10 |
+| tds-e80-s1 | 1 | 19.41 | 18.37 | 18.37 | 0.00 | 21.79 | 21.79 | 21.79 | 0.00 | 21.79 | 0.00 | done | 14.46 | 5.23 | 2.10 |
 | tds-e80-s2 | 2 | 18.83 |  |  |  | 21.09 | 21.09 |  |  | 21.09 | 0.00 | done | 14.55 | 4.78 | 1.77 |
 | tds-s0 | 0 | 23.11 |  |  |  | 23.77 | 23.77 |  |  | 23.77 | 0.00 | done | 15.22 | 6.76 | 1.79 |
 | tds-sr1000-e80-s0 | 0 | 18.17 |  |  |  | 20.40 | 20.40 |  |  | 20.40 | 0.00 | done | 13.66 | 5.23 | 1.51 |
@@ -47,7 +47,7 @@ Substitution / deletion / insertion rates in % of target characters (windowed de
 | bilstm-sr250-e80 | 1 | 21.75 | 22.04 | 20.68 | -0.77 | -1.36 | 21.96 | 14.24 | 5.62 | 2.18 |
 | bilstm-sr500-e80 | 1 | 17.90 | 19.04 |  |  |  | 23.23 | 12.51 | 5.04 | 1.49 |
 | cnn-rnn-e80 | 2 | 17.73 ± 0.74 | 20.32 ± 0.61 | 19.90 | -0.97 | -0.84 | 19.17 ± 0.34 | 13.25 ± 0.00 | 5.27 ± 0.49 | 1.79 ± 0.12 |
-| tds-e80 | 3 | 19.05 ± 0.31 | 21.14 ± 0.62 | 20.55 | 0.00 | 0.00 | 21.14 ± 0.62 | 14.37 ± 0.23 | 4.83 ± 0.37 | 1.94 ± 0.16 |
+| tds-e80 | 3 | 19.05 ± 0.31 | 21.14 ± 0.62 | 21.17 ± 0.87 | 0.00 ± 0.00 | 0.00 ± 0.00 | 21.14 ± 0.62 | 14.37 ± 0.23 | 4.83 ± 0.37 | 1.94 ± 0.16 |
 | tds | 1 | 23.11 | 23.77 |  |  |  | 23.77 | 15.22 | 6.76 | 1.79 |
 | tds-sr1000-e80 | 1 | 18.17 | 20.40 |  |  |  | 20.40 | 13.66 | 5.23 | 1.51 |
 | tds-sr250-e80 | 1 | 22.88 | 24.21 | 24.21 | 0.00 | 0.00 | 24.21 | 16.23 | 5.45 | 2.53 |
@@ -402,7 +402,7 @@ Negative = 1 s of future context after each window helps. Same windows and emitt
 | bilstm-e80 | 3 | s0 -2.16, s1 +0.76, s2 -1.73 | -1.04 | -2.34 | 0.62 | 0.2312 | s0 -0.29, s1 +1.90, s2 -1.92 | -0.10 |
 | bilstm-sr250-e80 | 1 | s0 -1.36 | -1.36 | -2.05 | -0.70 | 0.0000 | s0 -0.77 | -0.77 |
 | cnn-rnn-e80 | 1 | s2 -0.84 | -0.84 | -1.26 | -0.44 | 0.0000 | s2 -0.97 | -0.97 |
-| tds-e80 | 1 | s0 +0.00 | 0.00 | 0.00 | 0.00 | 1.0000 | s0 +0.00 | 0.00 |
+| tds-e80 | 2 | s0 +0.00, s1 +0.00 | 0.00 | 0.00 | 0.00 | 1.0000 | s0 +0.00, s1 +0.00 | 0.00 |
 | tds-sr250-e80 | 1 | s0 +0.00 | 0.00 | 0.00 | 0.00 | 1.0000 | s0 +0.00 | 0.00 |
 | unilstm-e80 | 2 | s1 +0.00, s2 +0.00 | 0.00 | 0.00 | 0.00 | 1.0000 | s1 +0.00, s2 +0.00 | 0.00 |
 | xfmr-e80 | 2 | s0 -0.73, s2 -0.24 | -0.49 | -1.15 | 0.13 | 0.1316 | s0 +0.09, s2 -0.33 | -0.12 |
@@ -411,28 +411,33 @@ Negative = 1 s of future context after each window helps. Same windows and emitt
 
 ## Error rate by position inside the 498-frame decoding window
 
-Errors per 100 target characters, pooled over seeds. Position = emission index mod 498 (window k emits frames 498k..498k+497 after 124 frames = 1 s of past context). Windowed: no future context after the last emitted frame. Symmetric: the same windows with 1 s of future context. Full session: no windows, the control. A windowed curve that rises at the right end and is flattened by the symmetric mode means the model was missing future context there.
+Errors per 100 target characters, pooled over seeds. Position = emission index mod 498 (window k emits frames 498k..498k+497 after 124 frames = 1 s of past context). Windowed: no future context after the last emitted frame. Symmetric: the same windows with 1 s of future context. Symmetric + boundary rule: see the boundary tables. Full session: no windows, the control. A windowed curve that rises at the right end and is flattened by the symmetric mode means the model was missing future context there. Rows of one group can pool different seeds (the 'seeds' column); window_position_sdi compares the same runs in every row.
 
 | group | decoding | seeds | 0.0-0.4 s | 0.4-0.8 s | 0.8-1.2 s | 1.2-1.6 s | 1.6-2.0 s | 2.0-2.4 s | 2.4-2.8 s | 2.8-3.2 s | 3.2-3.6 s | 3.6-4.0 s |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | bigru-e80 | windowed | 2 | 26.6 | 18.7 | 16.6 | 17.9 | 16.3 | 19.7 | 17.2 | 15.8 | 18.8 | 34.8 |
 | bigru-e80 | symmetric | 2 | 30.8 | 18.5 | 16.5 | 18.3 | 16.1 | 19.2 | 17.2 | 15.9 | 18.4 | 17.7 |
+| bigru-e80 | symmetric + boundary rule | 2 | 27.7 | 18.5 | 16.5 | 18.3 | 16.1 | 19.2 | 17.2 | 15.9 | 18.4 | 17.6 |
 | bigru-e80 | full session | 2 | 20.6 | 21.5 | 18.9 | 20.0 | 19.1 | 21.0 | 21.2 | 21.5 | 20.4 | 20.8 |
 | bilstm-e80 | windowed | 3 | 23.1 | 20.1 | 15.0 | 16.7 | 15.1 | 20.0 | 16.8 | 17.2 | 18.9 | 36.4 |
 | bilstm-e80 | symmetric | 3 | 27.8 | 23.5 | 16.5 | 15.9 | 15.0 | 20.0 | 17.0 | 16.2 | 18.5 | 17.7 |
+| bilstm-e80 | symmetric + boundary rule | 3 | 26.8 | 23.5 | 16.5 | 15.9 | 15.0 | 20.0 | 17.0 | 16.2 | 18.5 | 17.7 |
 | bilstm-e80 | full session | 3 | 23.4 | 23.3 | 20.6 | 22.9 | 19.7 | 25.3 | 22.0 | 22.3 | 23.9 | 22.2 |
 | bilstm-sr1000-e80 | windowed | 1 | 22.3 | 17.1 | 14.8 | 13.8 | 13.0 | 18.3 | 15.3 | 17.8 | 18.0 | 30.7 |
 | bilstm-sr1000-e80 | full session | 1 | 26.1 | 24.6 | 26.9 | 23.2 | 23.9 | 27.5 | 26.1 | 27.7 | 24.6 | 23.4 |
 | bilstm-sr250-e80 | windowed | 1 | 24.3 | 21.1 | 19.6 | 19.5 | 20.0 | 21.1 | 22.7 | 21.5 | 20.3 | 31.1 |
 | bilstm-sr250-e80 | symmetric | 1 | 22.8 | 21.5 | 20.9 | 19.5 | 18.3 | 22.2 | 21.8 | 21.2 | 19.8 | 18.9 |
+| bilstm-sr250-e80 | symmetric + boundary rule | 1 | 21.9 | 21.5 | 20.9 | 19.5 | 18.3 | 22.2 | 21.8 | 21.2 | 19.8 | 18.9 |
 | bilstm-sr250-e80 | full session | 1 | 23.2 | 23.2 | 20.0 | 21.0 | 22.3 | 23.2 | 22.2 | 21.7 | 22.5 | 20.0 |
 | bilstm-sr500-e80 | windowed | 1 | 21.0 | 18.0 | 18.1 | 16.2 | 17.2 | 19.8 | 17.9 | 17.8 | 17.5 | 27.5 |
 | bilstm-sr500-e80 | full session | 1 | 23.0 | 24.2 | 22.2 | 21.0 | 23.1 | 23.2 | 25.7 | 23.2 | 24.4 | 22.0 |
 | cnn-rnn-e80 | windowed | 2 | 18.2 | 21.6 | 19.5 | 18.2 | 18.1 | 22.4 | 19.0 | 18.9 | 19.6 | 28.1 |
 | cnn-rnn-e80 | symmetric | 1 | 17.2 | 22.1 | 20.7 | 15.8 | 17.9 | 23.7 | 19.2 | 20.4 | 20.5 | 21.6 |
+| cnn-rnn-e80 | symmetric + boundary rule | 1 | 17.2 | 22.1 | 20.7 | 15.8 | 17.9 | 23.7 | 19.2 | 20.4 | 20.5 | 21.6 |
 | cnn-rnn-e80 | full session | 2 | 17.7 | 21.2 | 19.1 | 17.3 | 18.4 | 21.9 | 18.5 | 18.9 | 19.2 | 19.4 |
 | tds-e80 | windowed | 3 | 21.8 | 22.7 | 19.1 | 17.9 | 20.4 | 24.5 | 20.6 | 21.4 | 21.5 | 21.4 |
-| tds-e80 | symmetric | 1 | 21.7 | 21.9 | 19.4 | 17.3 | 19.3 | 23.7 | 19.8 | 19.7 | 21.9 | 20.7 |
+| tds-e80 | symmetric | 2 | 23.0 | 23.1 | 19.4 | 18.6 | 20.5 | 23.7 | 19.8 | 21.0 | 21.4 | 21.1 |
+| tds-e80 | symmetric + boundary rule | 2 | 23.0 | 23.1 | 19.4 | 18.6 | 20.5 | 23.7 | 19.8 | 21.0 | 21.4 | 21.1 |
 | tds-e80 | full session | 3 | 21.8 | 22.7 | 19.1 | 17.9 | 20.4 | 24.5 | 20.6 | 21.4 | 21.5 | 21.4 |
 | tds | windowed | 1 | 24.8 | 23.6 | 21.1 | 22.1 | 22.9 | 26.9 | 24.6 | 23.2 | 24.8 | 23.6 |
 | tds | full session | 1 | 24.8 | 23.6 | 21.1 | 22.1 | 22.9 | 26.9 | 24.6 | 23.2 | 24.8 | 23.6 |
@@ -440,16 +445,20 @@ Errors per 100 target characters, pooled over seeds. Position = emission index m
 | tds-sr1000-e80 | full session | 1 | 21.0 | 22.1 | 18.3 | 17.5 | 18.5 | 22.2 | 21.6 | 20.8 | 22.1 | 19.8 |
 | tds-sr250-e80 | windowed | 1 | 27.9 | 27.1 | 21.8 | 19.7 | 24.8 | 23.9 | 25.1 | 26.6 | 22.8 | 22.3 |
 | tds-sr250-e80 | symmetric | 1 | 27.9 | 27.1 | 21.8 | 19.7 | 24.8 | 23.9 | 25.1 | 26.6 | 22.8 | 22.3 |
+| tds-sr250-e80 | symmetric + boundary rule | 1 | 27.9 | 27.1 | 21.8 | 19.7 | 24.8 | 23.9 | 25.1 | 26.6 | 22.8 | 22.3 |
 | tds-sr250-e80 | full session | 1 | 27.9 | 27.1 | 21.8 | 19.7 | 24.8 | 23.9 | 25.1 | 26.6 | 22.8 | 22.3 |
 | tds-sr500-e80 | windowed | 1 | 22.1 | 23.0 | 19.8 | 21.2 | 21.2 | 25.2 | 22.7 | 21.2 | 20.5 | 21.8 |
 | tds-sr500-e80 | full session | 1 | 22.1 | 23.0 | 19.8 | 21.2 | 21.2 | 25.2 | 22.7 | 21.2 | 20.5 | 21.8 |
 | unilstm-e80 | windowed | 2 | 22.9 | 22.8 | 23.0 | 19.8 | 22.9 | 22.4 | 22.7 | 23.8 | 22.7 | 21.7 |
 | unilstm-e80 | symmetric | 2 | 22.9 | 22.8 | 23.0 | 19.8 | 22.9 | 22.4 | 22.7 | 23.8 | 22.7 | 21.7 |
+| unilstm-e80 | symmetric + boundary rule | 2 | 22.9 | 22.8 | 23.0 | 19.8 | 22.9 | 22.4 | 22.7 | 23.8 | 22.7 | 21.7 |
 | unilstm-e80 | full session | 2 | 23.8 | 22.8 | 21.4 | 19.7 | 22.5 | 22.8 | 22.8 | 22.5 | 21.9 | 21.2 |
 | xfmr-e80 | windowed | 3 | 28.6 | 24.8 | 22.1 | 22.9 | 23.7 | 28.1 | 25.3 | 25.8 | 26.3 | 28.5 |
 | xfmr-e80 | symmetric | 2 | 28.6 | 24.0 | 22.1 | 23.5 | 22.5 | 28.0 | 24.4 | 26.4 | 25.8 | 27.2 |
+| xfmr-e80 | symmetric + boundary rule | 2 | 28.6 | 24.0 | 22.1 | 23.5 | 22.5 | 28.0 | 24.4 | 26.4 | 25.8 | 27.2 |
 | xfmr-lr3e-4-e80 | windowed | 1 | 62.1 | 65.6 | 63.0 | 59.5 | 64.1 | 63.8 | 61.4 | 66.3 | 69.3 | 64.8 |
 | xfmr-lr3e-4-e80 | symmetric | 1 | 63.2 | 66.6 | 63.0 | 60.2 | 64.3 | 61.4 | 61.2 | 65.9 | 68.3 | 64.1 |
+| xfmr-lr3e-4-e80 | symmetric + boundary rule | 1 | 63.2 | 66.6 | 63.0 | 60.2 | 64.3 | 61.4 | 61.2 | 65.9 | 68.3 | 64.1 |
 
 
 ## Error rate by minute into the test session
@@ -505,3 +514,189 @@ Excess = full-session minus windowed errors per 100 target characters, per minut
 
 
 Figures: `figures/gap_window_position.png`, `figures/gap_session_time.png`.
+
+## Window position split into substitutions, deletions, insertions
+
+Errors of one type per 100 target characters in the bin, pooled over the runs that have symmetric predictions (the same runs in every row of a group; the three types add up to the window-position rate). Substitutions and deletions sit at their target character, insertions at the frame of the extra character. Duplicate hypothesis: the symmetric rise in the first 0.4 s is insertions, and the boundary rule removes it.
+
+| group | decoding | type | seeds | 0.0-0.4 s | 0.4-0.8 s | 0.8-1.2 s | 1.2-1.6 s | 1.6-2.0 s | 2.0-2.4 s | 2.4-2.8 s | 2.8-3.2 s | 3.2-3.6 s | 3.6-4.0 s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bigru-e80 | windowed | sub | 2 | 14.3 | 12.5 | 9.8 | 11.4 | 12.8 | 11.9 | 11.8 | 12.3 | 13.5 | 12.2 |
+| bigru-e80 | windowed | del | 2 | 9.0 | 4.3 | 3.9 | 4.3 | 2.4 | 5.2 | 3.7 | 2.7 | 4.1 | 22.0 |
+| bigru-e80 | windowed | ins | 2 | 3.2 | 1.9 | 3.0 | 2.3 | 1.1 | 2.6 | 1.7 | 0.8 | 1.3 | 0.6 |
+| bigru-e80 | symmetric | sub | 2 | 15.4 | 13.3 | 10.5 | 11.7 | 12.6 | 11.7 | 11.8 | 12.0 | 13.0 | 11.6 |
+| bigru-e80 | symmetric | del | 2 | 3.0 | 2.7 | 3.1 | 4.0 | 2.4 | 4.8 | 3.8 | 2.9 | 4.4 | 3.9 |
+| bigru-e80 | symmetric | ins | 2 | 12.4 | 2.5 | 3.0 | 2.5 | 1.1 | 2.7 | 1.6 | 1.0 | 0.9 | 2.3 |
+| bigru-e80 | symmetric + boundary rule | sub | 2 | 15.3 | 13.3 | 10.5 | 11.7 | 12.6 | 11.7 | 11.8 | 12.0 | 13.0 | 11.2 |
+| bigru-e80 | symmetric + boundary rule | del | 2 | 3.1 | 2.7 | 3.1 | 4.0 | 2.4 | 4.8 | 3.8 | 2.9 | 4.4 | 4.2 |
+| bigru-e80 | symmetric + boundary rule | ins | 2 | 9.3 | 2.5 | 3.0 | 2.5 | 1.1 | 2.7 | 1.6 | 1.0 | 0.9 | 2.2 |
+| bigru-e80 | full session | sub | 2 | 15.1 | 13.8 | 12.4 | 13.1 | 14.6 | 12.6 | 15.0 | 15.3 | 14.1 | 14.2 |
+| bigru-e80 | full session | del | 2 | 3.9 | 5.0 | 4.4 | 5.1 | 3.7 | 6.2 | 5.0 | 4.6 | 4.9 | 5.6 |
+| bigru-e80 | full session | ins | 2 | 1.7 | 2.7 | 2.1 | 1.8 | 0.8 | 2.2 | 1.2 | 1.5 | 1.4 | 1.0 |
+| bilstm-e80 | windowed | sub | 3 | 11.7 | 13.0 | 9.4 | 11.7 | 11.6 | 13.4 | 11.5 | 13.4 | 12.2 | 12.7 |
+| bilstm-e80 | windowed | del | 3 | 9.4 | 4.8 | 3.6 | 3.4 | 2.9 | 4.6 | 3.6 | 2.3 | 5.6 | 23.5 |
+| bilstm-e80 | windowed | ins | 3 | 2.1 | 2.3 | 2.0 | 1.6 | 0.6 | 2.0 | 1.7 | 1.4 | 1.1 | 0.2 |
+| bilstm-e80 | symmetric | sub | 3 | 15.4 | 13.9 | 8.9 | 10.6 | 11.8 | 13.6 | 11.5 | 12.7 | 12.9 | 12.0 |
+| bilstm-e80 | symmetric | del | 3 | 4.4 | 5.5 | 5.4 | 3.6 | 2.5 | 4.3 | 3.8 | 2.1 | 4.3 | 3.7 |
+| bilstm-e80 | symmetric | ins | 3 | 8.0 | 4.0 | 2.3 | 1.6 | 0.7 | 2.0 | 1.7 | 1.4 | 1.3 | 2.0 |
+| bilstm-e80 | symmetric + boundary rule | sub | 3 | 15.3 | 13.8 | 8.9 | 10.6 | 11.8 | 13.6 | 11.5 | 12.7 | 12.9 | 11.8 |
+| bilstm-e80 | symmetric + boundary rule | del | 3 | 4.5 | 5.6 | 5.4 | 3.6 | 2.5 | 4.3 | 3.8 | 2.1 | 4.3 | 3.9 |
+| bilstm-e80 | symmetric + boundary rule | ins | 3 | 7.0 | 4.0 | 2.3 | 1.6 | 0.7 | 2.0 | 1.7 | 1.4 | 1.3 | 2.0 |
+| bilstm-e80 | full session | sub | 3 | 14.1 | 13.2 | 10.9 | 13.1 | 12.3 | 13.5 | 13.7 | 14.7 | 14.1 | 11.9 |
+| bilstm-e80 | full session | del | 3 | 6.5 | 7.0 | 6.2 | 6.8 | 5.5 | 8.5 | 5.9 | 5.2 | 7.4 | 8.0 |
+| bilstm-e80 | full session | ins | 3 | 2.8 | 3.2 | 3.5 | 3.1 | 1.8 | 3.3 | 2.5 | 2.4 | 2.4 | 2.3 |
+| bilstm-sr250-e80 | windowed | sub | 1 | 14.5 | 14.6 | 13.2 | 14.4 | 14.9 | 14.5 | 14.2 | 15.5 | 12.3 | 14.3 |
+| bilstm-sr250-e80 | windowed | del | 1 | 6.9 | 3.5 | 4.0 | 3.1 | 3.6 | 3.8 | 5.7 | 4.3 | 5.8 | 16.1 |
+| bilstm-sr250-e80 | windowed | ins | 1 | 2.9 | 2.9 | 2.4 | 2.0 | 1.5 | 2.8 | 2.8 | 1.7 | 2.1 | 0.7 |
+| bilstm-sr250-e80 | symmetric | sub | 1 | 17.0 | 14.6 | 11.9 | 13.8 | 13.2 | 15.1 | 13.9 | 15.0 | 14.0 | 12.7 |
+| bilstm-sr250-e80 | symmetric | del | 1 | 2.5 | 4.0 | 6.4 | 3.1 | 3.8 | 4.5 | 5.0 | 3.4 | 3.8 | 5.2 |
+| bilstm-sr250-e80 | symmetric | ins | 1 | 3.3 | 2.9 | 2.6 | 2.6 | 1.3 | 2.6 | 2.8 | 2.8 | 2.1 | 0.9 |
+| bilstm-sr250-e80 | symmetric + boundary rule | sub | 1 | 16.7 | 14.6 | 11.9 | 13.8 | 13.2 | 15.1 | 13.9 | 15.0 | 14.0 | 12.7 |
+| bilstm-sr250-e80 | symmetric + boundary rule | del | 1 | 2.7 | 4.0 | 6.4 | 3.1 | 3.8 | 4.5 | 5.0 | 3.4 | 3.8 | 5.2 |
+| bilstm-sr250-e80 | symmetric + boundary rule | ins | 1 | 2.5 | 2.9 | 2.6 | 2.6 | 1.3 | 2.6 | 2.8 | 2.8 | 2.1 | 0.9 |
+| bilstm-sr250-e80 | full session | sub | 1 | 17.2 | 14.2 | 13.0 | 14.2 | 14.9 | 15.8 | 15.7 | 15.9 | 15.7 | 12.7 |
+| bilstm-sr250-e80 | full session | del | 1 | 2.2 | 4.4 | 4.6 | 3.5 | 5.3 | 3.8 | 4.1 | 3.0 | 4.2 | 5.0 |
+| bilstm-sr250-e80 | full session | ins | 1 | 3.8 | 4.6 | 2.4 | 3.3 | 2.1 | 3.6 | 2.4 | 2.8 | 2.7 | 2.3 |
+| cnn-rnn-e80 | windowed | sub | 1 | 12.3 | 14.8 | 12.6 | 10.9 | 12.6 | 15.1 | 14.4 | 14.8 | 13.6 | 11.1 |
+| cnn-rnn-e80 | windowed | del | 1 | 3.6 | 3.8 | 3.7 | 5.0 | 3.6 | 6.6 | 4.1 | 3.6 | 4.6 | 18.2 |
+| cnn-rnn-e80 | windowed | ins | 1 | 2.2 | 3.8 | 4.4 | 1.1 | 0.8 | 2.6 | 0.9 | 1.5 | 1.0 | 0.5 |
+| cnn-rnn-e80 | symmetric | sub | 1 | 12.9 | 15.0 | 12.3 | 10.9 | 13.0 | 14.9 | 14.4 | 15.0 | 14.0 | 14.8 |
+| cnn-rnn-e80 | symmetric | del | 1 | 2.2 | 3.5 | 3.7 | 3.7 | 3.6 | 6.2 | 3.9 | 3.9 | 4.8 | 5.9 |
+| cnn-rnn-e80 | symmetric | ins | 1 | 2.0 | 3.5 | 4.6 | 1.1 | 1.3 | 2.6 | 0.9 | 1.5 | 1.7 | 0.9 |
+| cnn-rnn-e80 | symmetric + boundary rule | sub | 1 | 12.9 | 15.0 | 12.3 | 10.9 | 13.0 | 14.9 | 14.4 | 15.0 | 14.0 | 14.8 |
+| cnn-rnn-e80 | symmetric + boundary rule | del | 1 | 2.2 | 3.5 | 3.7 | 3.7 | 3.6 | 6.2 | 3.9 | 3.9 | 4.8 | 5.9 |
+| cnn-rnn-e80 | symmetric + boundary rule | ins | 1 | 2.0 | 3.5 | 4.6 | 1.1 | 1.3 | 2.6 | 0.9 | 1.5 | 1.7 | 0.9 |
+| cnn-rnn-e80 | full session | sub | 1 | 13.6 | 14.6 | 11.9 | 10.9 | 12.8 | 15.1 | 14.4 | 15.0 | 14.6 | 14.5 |
+| cnn-rnn-e80 | full session | del | 1 | 1.8 | 3.8 | 3.5 | 3.1 | 3.2 | 5.5 | 2.6 | 2.8 | 3.1 | 4.3 |
+| cnn-rnn-e80 | full session | ins | 1 | 2.0 | 3.5 | 4.6 | 1.5 | 1.3 | 3.0 | 1.1 | 1.9 | 1.9 | 1.8 |
+| tds-e80 | windowed | sub | 2 | 15.2 | 15.4 | 12.9 | 13.0 | 14.0 | 15.4 | 12.5 | 15.7 | 14.4 | 14.3 |
+| tds-e80 | windowed | del | 2 | 4.7 | 4.7 | 3.6 | 5.0 | 4.7 | 5.7 | 5.7 | 3.5 | 5.2 | 5.8 |
+| tds-e80 | windowed | ins | 2 | 3.1 | 2.9 | 2.9 | 0.5 | 1.8 | 2.7 | 1.6 | 1.8 | 1.8 | 1.0 |
+| tds-e80 | symmetric | sub | 2 | 15.2 | 15.4 | 12.9 | 13.0 | 14.0 | 15.4 | 12.5 | 15.7 | 14.4 | 14.3 |
+| tds-e80 | symmetric | del | 2 | 4.7 | 4.7 | 3.6 | 5.0 | 4.7 | 5.7 | 5.7 | 3.5 | 5.2 | 5.8 |
+| tds-e80 | symmetric | ins | 2 | 3.1 | 2.9 | 2.9 | 0.5 | 1.8 | 2.7 | 1.6 | 1.8 | 1.8 | 1.0 |
+| tds-e80 | symmetric + boundary rule | sub | 2 | 15.2 | 15.4 | 12.9 | 13.0 | 14.0 | 15.4 | 12.5 | 15.7 | 14.4 | 14.3 |
+| tds-e80 | symmetric + boundary rule | del | 2 | 4.7 | 4.7 | 3.6 | 5.0 | 4.7 | 5.7 | 5.7 | 3.5 | 5.2 | 5.8 |
+| tds-e80 | symmetric + boundary rule | ins | 2 | 3.1 | 2.9 | 2.9 | 0.5 | 1.8 | 2.7 | 1.6 | 1.8 | 1.8 | 1.0 |
+| tds-e80 | full session | sub | 2 | 15.2 | 15.4 | 12.9 | 13.0 | 14.0 | 15.4 | 12.5 | 15.7 | 14.4 | 14.3 |
+| tds-e80 | full session | del | 2 | 4.7 | 4.7 | 3.6 | 5.0 | 4.7 | 5.7 | 5.7 | 3.5 | 5.2 | 5.8 |
+| tds-e80 | full session | ins | 2 | 3.1 | 2.9 | 2.9 | 0.5 | 1.8 | 2.7 | 1.6 | 1.8 | 1.8 | 1.0 |
+| tds-sr250-e80 | windowed | sub | 1 | 19.6 | 18.8 | 11.2 | 14.0 | 18.5 | 16.4 | 15.7 | 17.6 | 15.9 | 14.3 |
+| tds-sr250-e80 | windowed | del | 1 | 4.5 | 5.2 | 6.8 | 3.7 | 4.6 | 5.1 | 6.8 | 6.2 | 4.8 | 6.8 |
+| tds-sr250-e80 | windowed | ins | 1 | 3.8 | 3.1 | 3.7 | 2.0 | 1.7 | 2.3 | 2.6 | 2.8 | 2.1 | 1.1 |
+| tds-sr250-e80 | symmetric | sub | 1 | 19.6 | 18.8 | 11.2 | 14.0 | 18.5 | 16.4 | 15.7 | 17.6 | 15.9 | 14.3 |
+| tds-sr250-e80 | symmetric | del | 1 | 4.5 | 5.2 | 6.8 | 3.7 | 4.6 | 5.1 | 6.8 | 6.2 | 4.8 | 6.8 |
+| tds-sr250-e80 | symmetric | ins | 1 | 3.8 | 3.1 | 3.7 | 2.0 | 1.7 | 2.3 | 2.6 | 2.8 | 2.1 | 1.1 |
+| tds-sr250-e80 | symmetric + boundary rule | sub | 1 | 19.6 | 18.8 | 11.2 | 14.0 | 18.5 | 16.4 | 15.7 | 17.6 | 15.9 | 14.3 |
+| tds-sr250-e80 | symmetric + boundary rule | del | 1 | 4.5 | 5.2 | 6.8 | 3.7 | 4.6 | 5.1 | 6.8 | 6.2 | 4.8 | 6.8 |
+| tds-sr250-e80 | symmetric + boundary rule | ins | 1 | 3.8 | 3.1 | 3.7 | 2.0 | 1.7 | 2.3 | 2.6 | 2.8 | 2.1 | 1.1 |
+| tds-sr250-e80 | full session | sub | 1 | 19.6 | 18.8 | 11.2 | 14.0 | 18.5 | 16.4 | 15.7 | 17.6 | 15.9 | 14.3 |
+| tds-sr250-e80 | full session | del | 1 | 4.5 | 5.2 | 6.8 | 3.7 | 4.6 | 5.1 | 6.8 | 6.2 | 4.8 | 6.8 |
+| tds-sr250-e80 | full session | ins | 1 | 3.8 | 3.1 | 3.7 | 2.0 | 1.7 | 2.3 | 2.6 | 2.8 | 2.1 | 1.1 |
+| unilstm-e80 | windowed | sub | 2 | 17.2 | 15.3 | 14.6 | 13.2 | 16.5 | 15.5 | 15.3 | 16.7 | 16.5 | 14.1 |
+| unilstm-e80 | windowed | del | 2 | 4.4 | 4.2 | 4.3 | 4.6 | 4.5 | 4.7 | 5.2 | 4.9 | 3.7 | 7.3 |
+| unilstm-e80 | windowed | ins | 2 | 1.3 | 3.2 | 4.1 | 2.0 | 1.9 | 2.2 | 2.2 | 2.1 | 2.5 | 0.3 |
+| unilstm-e80 | symmetric | sub | 2 | 17.2 | 15.3 | 14.6 | 13.2 | 16.5 | 15.5 | 15.3 | 16.7 | 16.5 | 14.1 |
+| unilstm-e80 | symmetric | del | 2 | 4.4 | 4.2 | 4.3 | 4.6 | 4.5 | 4.7 | 5.2 | 4.9 | 3.7 | 7.3 |
+| unilstm-e80 | symmetric | ins | 2 | 1.3 | 3.2 | 4.1 | 2.0 | 1.9 | 2.2 | 2.2 | 2.1 | 2.5 | 0.3 |
+| unilstm-e80 | symmetric + boundary rule | sub | 2 | 17.2 | 15.3 | 14.6 | 13.2 | 16.5 | 15.5 | 15.3 | 16.7 | 16.5 | 14.1 |
+| unilstm-e80 | symmetric + boundary rule | del | 2 | 4.4 | 4.2 | 4.3 | 4.6 | 4.5 | 4.7 | 5.2 | 4.9 | 3.7 | 7.3 |
+| unilstm-e80 | symmetric + boundary rule | ins | 2 | 1.3 | 3.2 | 4.1 | 2.0 | 1.9 | 2.2 | 2.2 | 2.1 | 2.5 | 0.3 |
+| unilstm-e80 | full session | sub | 2 | 16.5 | 15.4 | 13.1 | 12.9 | 16.7 | 15.7 | 15.1 | 16.1 | 15.9 | 14.3 |
+| unilstm-e80 | full session | del | 2 | 5.9 | 4.2 | 5.1 | 5.3 | 4.0 | 4.8 | 5.1 | 4.3 | 4.4 | 6.4 |
+| unilstm-e80 | full session | ins | 2 | 1.3 | 3.1 | 3.2 | 1.5 | 1.8 | 2.3 | 2.5 | 2.1 | 1.7 | 0.6 |
+| xfmr-e80 | windowed | sub | 2 | 15.7 | 13.0 | 11.5 | 11.9 | 13.1 | 16.5 | 15.4 | 16.6 | 14.3 | 13.3 |
+| xfmr-e80 | windowed | del | 2 | 8.3 | 8.0 | 7.0 | 7.7 | 6.8 | 9.0 | 6.6 | 7.6 | 9.5 | 13.3 |
+| xfmr-e80 | windowed | ins | 2 | 5.8 | 2.6 | 3.9 | 4.3 | 3.0 | 3.5 | 2.7 | 2.1 | 2.9 | 1.2 |
+| xfmr-e80 | symmetric | sub | 2 | 15.7 | 13.0 | 11.0 | 12.8 | 13.7 | 16.4 | 14.8 | 17.7 | 12.9 | 12.3 |
+| xfmr-e80 | symmetric | del | 2 | 7.7 | 8.4 | 7.6 | 7.4 | 6.3 | 8.7 | 7.1 | 6.4 | 9.9 | 12.7 |
+| xfmr-e80 | symmetric | ins | 2 | 5.1 | 2.6 | 3.5 | 3.3 | 2.5 | 2.9 | 2.5 | 2.3 | 2.9 | 2.2 |
+| xfmr-e80 | symmetric + boundary rule | sub | 2 | 15.7 | 13.0 | 11.0 | 12.8 | 13.7 | 16.4 | 14.8 | 17.7 | 12.9 | 12.3 |
+| xfmr-e80 | symmetric + boundary rule | del | 2 | 7.7 | 8.4 | 7.6 | 7.4 | 6.3 | 8.7 | 7.1 | 6.4 | 9.9 | 12.7 |
+| xfmr-e80 | symmetric + boundary rule | ins | 2 | 5.1 | 2.6 | 3.5 | 3.3 | 2.5 | 2.9 | 2.5 | 2.3 | 2.9 | 2.2 |
+| xfmr-lr3e-4-e80 | windowed | sub | 1 | 6.5 | 4.8 | 3.5 | 5.5 | 10.3 | 7.2 | 4.6 | 5.2 | 5.4 | 5.2 |
+| xfmr-lr3e-4-e80 | windowed | del | 1 | 55.6 | 60.8 | 59.3 | 54.0 | 53.2 | 56.3 | 56.9 | 60.7 | 63.5 | 59.5 |
+| xfmr-lr3e-4-e80 | windowed | ins | 1 | 0.0 | 0.0 | 0.2 | 0.0 | 0.6 | 0.2 | 0.0 | 0.4 | 0.4 | 0.0 |
+| xfmr-lr3e-4-e80 | symmetric | sub | 1 | 7.1 | 5.0 | 3.5 | 6.6 | 8.8 | 7.0 | 3.9 | 6.7 | 6.7 | 6.4 |
+| xfmr-lr3e-4-e80 | symmetric | del | 1 | 56.0 | 61.6 | 59.3 | 53.6 | 54.8 | 54.2 | 57.3 | 58.8 | 61.2 | 57.7 |
+| xfmr-lr3e-4-e80 | symmetric | ins | 1 | 0.0 | 0.0 | 0.2 | 0.0 | 0.6 | 0.2 | 0.0 | 0.4 | 0.4 | 0.0 |
+| xfmr-lr3e-4-e80 | symmetric + boundary rule | sub | 1 | 7.1 | 5.0 | 3.5 | 6.6 | 8.8 | 7.0 | 3.9 | 6.7 | 6.7 | 6.4 |
+| xfmr-lr3e-4-e80 | symmetric + boundary rule | del | 1 | 56.0 | 61.6 | 59.3 | 53.6 | 54.8 | 54.2 | 57.3 | 58.8 | 61.2 | 57.7 |
+| xfmr-lr3e-4-e80 | symmetric + boundary rule | ins | 1 | 0.0 | 0.0 | 0.2 | 0.0 | 0.6 | 0.2 | 0.0 | 0.4 | 0.4 | 0.0 |
+
+
+## The same character emitted on both sides of a window boundary
+
+Per 100 window boundaries, pooled over seeds: consecutive identical characters in the greedy output, one emitted before a boundary (multiple of 498 emissions) and one after, by the gap between them (1 frame = 8 ms). Full session: the same positions, but nothing is cut there, so it is the base rate of genuine double letters (and model repeats) at those points. Duplicate hypothesis: symmetric well above windowed and full session at small gaps, and most of those with one copy counted as an insertion. Val rows: from val_predictions.npz (boundaries counted up to the last emission).
+
+| group | decoding | seeds | boundaries per run | gap 1-4 frames | gap 5-8 frames | gap 9-12 frames | gap 13-25 frames | gap 26-50 frames | gap <= 12 (rule) | % of those with one copy an insertion |
+|---|---|---|---|---|---|---|---|---|---|---|
+| bigru-e80 | windowed | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.18 | 2.13 | 0.00 |  |
+| bigru-e80 | symmetric | 2 | 282 | 0.18 | 2.13 | 3.55 | 7.80 | 3.19 | 5.85 | 84.85 |
+| bigru-e80 | symmetric + boundary rule | 2 | 282 | 0.00 | 0.00 | 0.00 | 8.51 | 3.19 | 0.00 |  |
+| bigru-e80 | full session | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.35 | 2.66 | 0.00 |  |
+| bigru-e80 | val windowed | 2 | 212 | 0.00 | 0.24 | 0.24 | 1.42 | 2.12 | 0.47 | 50.00 |
+| bigru-e80 | val symmetric | 2 | 212 | 0.47 | 1.42 | 5.66 | 11.79 | 1.89 | 7.55 | 81.25 |
+| bilstm-e80 | windowed | 3 | 282 | 0.00 | 0.24 | 0.00 | 0.47 | 1.30 | 0.24 | 50.00 |
+| bilstm-e80 | symmetric | 3 | 282 | 0.47 | 0.71 | 1.06 | 4.61 | 2.48 | 2.25 | 78.95 |
+| bilstm-e80 | symmetric + boundary rule | 3 | 282 | 0.00 | 0.00 | 0.00 | 4.73 | 2.48 | 0.00 |  |
+| bilstm-e80 | full session | 3 | 282 | 0.00 | 0.00 | 0.47 | 1.06 | 2.13 | 0.47 | 75.00 |
+| bilstm-e80 | val windowed | 3 | 212 | 0.00 | 0.31 | 0.00 | 0.47 | 1.89 | 0.31 | 100.00 |
+| bilstm-e80 | val symmetric | 3 | 212 | 0.63 | 1.42 | 4.25 | 7.39 | 2.36 | 6.29 | 87.50 |
+| bilstm-sr250-e80 | windowed | 1 | 282 | 0.35 | 0.71 | 0.00 | 0.00 | 1.77 | 1.06 | 100.00 |
+| bilstm-sr250-e80 | symmetric | 1 | 282 | 1.77 | 0.00 | 0.00 | 0.71 | 2.48 | 1.77 | 80.00 |
+| bilstm-sr250-e80 | symmetric + boundary rule | 1 | 282 | 0.00 | 0.00 | 0.00 | 0.71 | 2.48 | 0.00 |  |
+| bilstm-sr250-e80 | full session | 1 | 282 | 0.00 | 0.00 | 0.00 | 1.42 | 2.13 | 0.00 |  |
+| bilstm-sr250-e80 | val windowed | 1 | 212 | 0.00 | 0.00 | 0.00 | 0.47 | 1.89 | 0.00 |  |
+| bilstm-sr250-e80 | val symmetric | 1 | 212 | 0.47 | 0.94 | 0.00 | 2.36 | 1.42 | 1.42 | 100.00 |
+| cnn-rnn-e80 | windowed | 1 | 282 | 0.00 | 0.00 | 0.00 | 0.00 | 1.77 | 0.00 |  |
+| cnn-rnn-e80 | symmetric | 1 | 282 | 0.00 | 0.00 | 0.00 | 0.35 | 2.13 | 0.00 |  |
+| cnn-rnn-e80 | symmetric + boundary rule | 1 | 282 | 0.00 | 0.00 | 0.00 | 0.35 | 2.13 | 0.00 |  |
+| cnn-rnn-e80 | full session | 1 | 282 | 0.00 | 0.00 | 0.00 | 0.35 | 2.48 | 0.00 |  |
+| cnn-rnn-e80 | val windowed | 1 | 212 | 0.47 | 0.47 | 0.00 | 0.94 | 0.94 | 0.94 | 100.00 |
+| cnn-rnn-e80 | val symmetric | 1 | 212 | 0.00 | 0.00 | 0.00 | 0.94 | 1.42 | 0.00 |  |
+| tds-e80 | windowed | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.89 | 1.24 | 0.00 |  |
+| tds-e80 | symmetric | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.89 | 1.24 | 0.00 |  |
+| tds-e80 | symmetric + boundary rule | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.89 | 1.24 | 0.00 |  |
+| tds-e80 | full session | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.89 | 1.24 | 0.00 |  |
+| tds-e80 | val windowed | 2 | 212 | 0.00 | 0.00 | 0.00 | 1.65 | 1.42 | 0.00 |  |
+| tds-e80 | val symmetric | 2 | 212 | 0.00 | 0.00 | 0.00 | 1.65 | 1.42 | 0.00 |  |
+| tds-sr250-e80 | windowed | 1 | 282 | 0.00 | 0.00 | 0.00 | 1.06 | 1.77 | 0.00 |  |
+| tds-sr250-e80 | symmetric | 1 | 282 | 0.00 | 0.00 | 0.00 | 1.06 | 1.77 | 0.00 |  |
+| tds-sr250-e80 | symmetric + boundary rule | 1 | 282 | 0.00 | 0.00 | 0.00 | 1.06 | 1.77 | 0.00 |  |
+| tds-sr250-e80 | full session | 1 | 282 | 0.00 | 0.00 | 0.00 | 1.06 | 1.77 | 0.00 |  |
+| tds-sr250-e80 | val windowed | 1 | 212 | 0.00 | 0.00 | 0.00 | 2.36 | 0.94 | 0.00 |  |
+| tds-sr250-e80 | val symmetric | 1 | 212 | 0.00 | 0.00 | 0.00 | 2.36 | 0.94 | 0.00 |  |
+| unilstm-e80 | windowed | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.18 | 1.60 | 0.00 |  |
+| unilstm-e80 | symmetric | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.18 | 1.60 | 0.00 |  |
+| unilstm-e80 | symmetric + boundary rule | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.18 | 1.60 | 0.00 |  |
+| unilstm-e80 | full session | 2 | 282 | 0.00 | 0.00 | 0.00 | 0.35 | 1.77 | 0.00 |  |
+| unilstm-e80 | val windowed | 2 | 212 | 0.00 | 0.00 | 0.00 | 1.89 | 1.42 | 0.00 |  |
+| unilstm-e80 | val symmetric | 2 | 212 | 0.00 | 0.00 | 0.00 | 1.89 | 1.42 | 0.00 |  |
+| xfmr-e80 | windowed | 2 | 282 | 0.00 | 0.00 | 0.00 | 5.50 | 1.42 | 0.00 |  |
+| xfmr-e80 | symmetric | 2 | 282 | 0.00 | 0.00 | 0.00 | 4.26 | 1.24 | 0.00 |  |
+| xfmr-e80 | symmetric + boundary rule | 2 | 282 | 0.00 | 0.00 | 0.00 | 4.26 | 1.24 | 0.00 |  |
+| xfmr-e80 | val windowed | 2 | 212 | 0.00 | 0.00 | 0.00 | 5.90 | 2.12 | 0.00 |  |
+| xfmr-e80 | val symmetric | 2 | 212 | 0.00 | 0.00 | 0.00 | 5.66 | 2.36 | 0.00 |  |
+| xfmr-lr3e-4-e80 | windowed | 1 | 282 | 0.00 | 0.00 | 0.00 | 0.71 | 1.77 | 0.00 |  |
+| xfmr-lr3e-4-e80 | symmetric | 1 | 282 | 0.00 | 0.00 | 0.00 | 1.42 | 2.13 | 0.00 |  |
+| xfmr-lr3e-4-e80 | symmetric + boundary rule | 1 | 282 | 0.00 | 0.00 | 0.00 | 1.42 | 2.13 | 0.00 |  |
+| xfmr-lr3e-4-e80 | val windowed | 1 | 212 | 0.00 | 0.00 | 0.00 | 0.00 | 1.89 | 0.00 |  |
+| xfmr-lr3e-4-e80 | val symmetric | 1 | 212 | 0.00 | 0.00 | 0.00 | 0.00 | 2.36 | 0.00 |  |
+
+
+## Boundary rule (gap <= 12 frames) on symmetric decoding
+
+Negative = the rule helps. Test: paired bootstrap over utterances and seeds (same checkpoints, only the rule differs). The gap (12 frames) was fixed before running; the val sweep only shows how sensitive the result is, and nothing is chosen on test. For TDS and UniLSTM (symmetric = windowed) the rule can only remove genuine repeats, so their rows are its cost. Val CERs are recomputed from val_predictions.npz (may differ from results.json by a few hundredths if that file came from a later --val_predictions_only pass).
+
+| group | seeds | test: per seed | test CER symmetric | test CER symmetric + rule | test: rule - symmetric | 95% low | 95% high | p (two-sided) | val: per seed | val CER symmetric | val: rule - symmetric, gap <= 4 | val: rule - symmetric, gap <= 8 | val: rule - symmetric, gap <= 12 | val: rule - symmetric, gap <= 16 | val: rule - symmetric, gap <= 25 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bigru-e80 | 2 | s1 -0.37, s2 -0.26 | 18.81 | 18.50 | -0.31 | -0.50 | -0.17 | 0.0000 | s1 -0.31, s2 -0.29 | 17.94 | -0.02 | -0.07 | -0.30 | -0.53 | -0.61 |
+| bilstm-e80 | 3 | s0 -0.06, s1 -0.11, s2 -0.15 | 18.80 | 18.69 | -0.11 | -0.20 | -0.04 | 0.0038 | s0 -0.20, s1 -0.24, s2 -0.33 | 17.43 | -0.02 | -0.08 | -0.26 | -0.36 | -0.43 |
+| bilstm-sr250-e80 | 1 | s0 -0.09 | 20.68 | 20.60 | -0.09 | -0.18 | -0.02 | 0.0328 | s0 -0.07 | 20.56 | -0.02 | -0.07 | -0.07 | -0.02 | 0.00 |
+| cnn-rnn-e80 | 1 | s2 +0.00 | 19.90 | 19.90 | 0.00 | 0.00 | 0.00 | 1.0000 | s2 +0.00 | 17.22 | 0.00 | 0.00 | 0.00 | 0.02 | 0.02 |
+| tds-e80 | 2 | s0 +0.00, s1 +0.00 | 21.17 | 21.17 | 0.00 | 0.00 | 0.00 | 1.0000 | s0 +0.00, s1 +0.00 | 18.63 | 0.00 | 0.00 | 0.00 | 0.02 | 0.01 |
+| tds-sr250-e80 | 1 | s0 +0.00 | 24.21 | 24.21 | 0.00 | 0.00 | 0.00 | 1.0000 | s0 +0.00 | 22.61 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| unilstm-e80 | 2 | s1 +0.00, s2 +0.00 | 22.47 | 22.47 | 0.00 | 0.00 | 0.00 | 1.0000 | s1 +0.00, s2 +0.00 | 20.28 | 0.00 | 0.00 | 0.00 | 0.02 | 0.02 |
+| xfmr-e80 | 2 | s0 +0.00, s2 +0.00 | 25.23 | 25.23 | 0.00 | 0.00 | 0.00 | 1.0000 | s0 +0.00, s2 +0.00 | 23.66 | 0.00 | 0.00 | 0.00 | 0.00 | -0.14 |
+| xfmr-lr3e-4-e80 | 1 | s0 +0.00 | 63.84 | 63.84 | 0.00 | 0.00 | 0.00 | 1.0000 | s0 +0.00 | 62.38 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
