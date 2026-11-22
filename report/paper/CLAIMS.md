@@ -20,6 +20,15 @@ So the symmetric and boundary tables cover: TDS s0, s1; BiGRU s1, s2; BiLSTM s0-
 
 ## Abstract and introduction bullets
 
+The abstract now carries four result numbers only: BiLSTM test 19.8 (A2), UniLSTM -2.6 (A3), 250 Hz about +4 (A10) and symmetric BiGRU -1.3 (A12). The rest of the claims it makes (encoders not separable, Transformer trails, 500 Hz loses nothing measurable on val, duplicates, BiLSTM full session unreliable) are qualitative, and their numbers are in A6-A9, A15 and R16.
+
+| # | Claim | Value(s) | Source |
+|---|---|---|---|
+| I1 | Kaifosh et al. 2025: the online handwriting decoder is a conformer with self-attention restricted to a fixed local window before the current time step, run as a streaming (causal) model | Methods: "To ensure that the model functioned in a streaming manner, a modified conformer architecture was used", "adjustments to ensure causality", "self-attention is solely applied to a fixed local window situated directly before the current time step" | Nature 645:702-711 (2025), doi 10.1038/s41586-025-09255-w; text checked via PMC12443603 |
+| I2 | emg2pose embeds sEMG with a causal strided convolutional featurizer and a TDS network | "sEMG is first embedded via a causal strided convolutional featurizer, which temporally down-samples sEMG from 2 kHz to 50 Hz"; TDS network used for the featurizer | Salter et al., NeurIPS 2024 Datasets and Benchmarks, arXiv:2412.02725 (HTML v1) |
+| I3 | emg2qwerty is a NeurIPS 2024 Datasets and Benchmarks paper | | arXiv:2410.20081 listing; NeurIPS 2024 poster 97743 |
+
+
 | # | Claim | Value(s) | Source |
 |---|---|---|---|
 | A1 | BiLSTM has the lowest val CER of the six encoders | 17.80 ± 0.34 (17.59, 18.19, 17.61); next CNN+BiLSTM 18.01 ± 0.71 | PLAN.md Stage 1 table |
@@ -30,11 +39,11 @@ So the symmetric and boundary tables cover: TDS s0, s1; BiGRU s1, s2; BiLSTM s0-
 | A6 | BiLSTM, CNN+BiLSTM, BiGRU and TDS within 1.3 points | val 17.80-19.05 (1.25), test 19.84-21.14 (1.30) | PLAN.md Stage 1 table |
 | A7 | BiLSTM - TDS: -1.3, interval includes 0 once seeds are resampled | -1.30; utterances only [-2.28, -0.33]; seeds+utterances [-2.94, +0.15], p = 0.081; same-seed -0.04, -1.53 (table) / -1.54 (PLAN), -2.33 | report/tables/bootstrap.csv; PLAN.md |
 | A8 | Transformer trails by about 6 points; lower lr made it worse | test 25.59 ± 0.23 vs BiLSTM 19.84; lr 3e-4: val 62.43, test 64.02 | PLAN.md Stage 1 table; Tuned Transformer result |
-| A9 | 1000 and 500 Hz: val unchanged (within ±0.8) | val Δ vs 2 kHz s0: TDS -0.75 / -0.02, BiLSTM -0.64 / +0.31 | PLAN.md Stage 2e table |
+| A9 | Bullet heading "500 Hz loses nothing measurable on validation"; 1000 and 500 Hz: val unchanged (within ±0.8) | val Δ vs 2 kHz s0: TDS -0.75 / -0.02, BiLSTM -0.64 / +0.31 | PLAN.md Stage 2e table |
 | A10 | 250 Hz costs about 4 val points for both | TDS +3.96, BiLSTM +4.16 | PLAN.md Stage 2e table |
 | A11 | Last 0.4 s of a window: error rate doubles, excess almost all deletions | BiGRU 34.8, BiLSTM 36.4 vs 15-20 mid-window; deletions 22.0 / 23.5 vs 2.3-5.6 mid-window | report/tables/gap_window_position.csv, window_position_sdi.csv |
 | A12 | Symmetric decoding: BiGRU -1.3 test, -1.0 val | test -1.32 [-1.91, -0.73] (s1 -1.19, s2 -1.45); val -1.04 (s1 -1.06, s2 -1.02) | report/tables/symmetric.csv |
-| A13 | Boundary rule adds about 0.3 points for BiGRU | test -0.31 [-0.50, -0.17]; val -0.30 | report/tables/boundary_rule.csv |
+| A13 | Boundary rule ("fixed before the analysis was run"; formerly "pre-registered") adds about 0.3 points for BiGRU | test -0.31 [-0.50, -0.17]; val -0.30 | report/tables/boundary_rule.csv |
 | A14 | TDS and UniLSTM unaffected by symmetric decoding | exactly 0.00 on test and val (TDS s0, s1; UniLSTM s1, s2; TDS 250 Hz) | report/tables/symmetric.csv; by construction (tests/check_encoders.py) |
 | A15 | Full-session decoding of the BiLSTM: -1.9 to +9.4 across six checkpoints | 2 kHz s0 +0.67, s1 +9.38, s2 -1.86; 1000 Hz +7.39, 500 Hz +4.19, 250 Hz -0.09 | report/tables/gap.csv (PLAN.md Stage 2e gives +7.40 / -0.08: differences of rounded values) |
 | A16 | Constant offset, not drift | BiLSTM 2 kHz: mean +2.73, first third +2.71, last third +2.71, slope -0.01 points/min | report/tables/gap_drift.csv |
@@ -73,31 +82,53 @@ So the symmetric and boundary tables cover: TDS s0, s1; BiGRU s1, s2; BiLSTM s0-
 
 The full-session means for BiGRU, CNN+BiLSTM and UniLSTM are new in the paper (PLAN.md lists only the per-seed values). Note: `report/tables/groups.csv` shows different means for BiGRU, CNN+BiLSTM and UniLSTM because it uses only seeds 1-2.
 
+## Table 2 (decodings on the re-decodable checkpoints; means over the listed seeds)
+
+Computed from `report/tables/runs.csv` (per-run CERs) and `report/tables/boundary_rule.csv` (+rule). No new decoding or analysis: these are means of values already in the frozen tables. Val is the val session decoded like the test session ("val CER (windowed session)" and "val CER (symmetric)" in runs.csv), not the selection CER of Table 1. Val +rule = boundary_rule "val CER symmetric" + "val: rule - symmetric, gap <= 12".
+
+| Encoder | Seeds | Test windowed | Test +1 s | Test +rule | Test full | Val windowed | Val +1 s | Val +rule |
+|---|---|---|---|---|---|---|---|---|
+| BiGRU | 1, 2 | 20.135 | 18.815 | 18.50 | 20.510 | 18.975 | 17.935 | 17.64 |
+| BiLSTM | 0, 1, 2 | 19.840 | 18.797 | 18.69 | 22.570 | 17.537 | 17.433 | 17.17 |
+| CNN+BiLSTM | 2 | 20.75 | 19.90 | 19.90 | 19.41 | 18.19 | 17.22 | 17.22 |
+| TDS | 0, 1 | 21.170 | 21.170 | 21.17 | 21.170 | 18.635 | 18.635 | 18.63 |
+| UniLSTM | 1, 2 | 22.465 | 22.465 | 22.47 | 22.145 | 20.280 | 20.280 | 20.28 |
+| Transformer | 0, 2 | 25.715 | 25.235 | 25.23 | not run | 23.785 | 23.665 | 23.66 |
+
+Rounded half up to 0.1 in the paper. The TDS windowed value (21.2, seeds 0-1) differs from Table 1 (21.1, three seeds) because of the seed set; the caption says so.
+
 ## Results
+
+| # | Claim | Value(s) | Source |
+|---|---|---|---|
+| P1 | Handout baseline: about 30% val CER for TDS after 40 epochs | "approximately 1 hour on Google Colab for 40 epochs and achieved a validation CER of 30%" | docs/final_project.pdf p. 4 |
+| P2 | Our 40-epoch TDS: 23.1 val, 23.8 test; 80 epochs, same seed: 18.9 val, 20.6 test; three-seed TDS 21.1 test | 23.11 / 23.77; 18.92 / 20.55; 21.14 | PLAN.md Stage 0 result; Stage 1 table |
+| P3 | Longer training accounts for 3.2 of the 4.0 test points between our 40-epoch TDS and the BiLSTM | 23.77 - 20.55 = 3.22; 23.77 - 19.84 = 3.93 | P2, A2. Note: our 40-epoch run is already 7 val points below the handout's 30%; the paper does not explain that difference |
 
 | # | Claim | Value(s) | Source |
 |---|---|---|---|
 | R1 | Val order does not carry over: CNN+BiLSTM s1 has the lowest val of any run, test 19.9 | val 17.21, test 19.88 | PLAN.md Stage 1 notes |
 | R2 | Transformer blank-only until about epoch 25 | | PLAN.md Stage 1 seed-0 results |
+| R3a | 500 Hz val change for TDS printed as 0.0 (was the typo "-0.0") | -0.02 | PLAN.md Stage 2e table |
 | R3 | 250 Hz on test: TDS +3.7, BiLSTM +1.5 | +3.66, +1.53 | PLAN.md Stage 2e table |
 | R4 | Test changes at 1000 / 500 Hz disagree in sign | TDS -0.15 / +1.32, BiLSTM -2.49 / -1.47 | PLAN.md Stage 2e table |
 | R5 | "Information below 250 Hz but above 125 Hz is used" | inference from R3, A9, A10 (one seed per rate) | PLAN.md Stage 2e reading |
 | R6 | Full session: UniLSTM -0.3, CNN+BiLSTM -1.2 (interval excludes 0) | UniLSTM -0.32 [-0.84, +0.19]; CNN+BiLSTM -1.15 [-1.71, -0.60] (2 seeds each) | report/tables/gap.csv |
 | R7 | Three BiLSTM checkpoints 4-9 points worse on the full session | +9.38, +7.39, +4.19 | report/tables/gap.csv |
 | R8 | No group's excess grows by more than 0.2 points from the first to the last minute | largest positive "slope x session length": CNN+BiLSTM +0.15, UniLSTM +0.15 | report/tables/gap_drift.csv |
-| R9 | Symmetric: last-bin rate falls to 17.7 for both; last-bin deletions 3.9 / 3.7 | BiGRU 34.8 -> 17.7, BiLSTM 36.4 -> 17.7 | report/tables/gap_window_position.csv, window_position_sdi.csv |
+| R9 | Symmetric: end-of-window deletions disappear (text now qualitative; numbers kept here as backing) | BiGRU 34.8 -> 17.7, BiLSTM 36.4 -> 17.7 | report/tables/gap_window_position.csv, window_position_sdi.csv |
 | R10 | CNN+BiLSTM symmetric -0.8 test, -1.0 val (one seed) | -0.84 [-1.26, -0.44]; val -0.97 (s2 only) | report/tables/symmetric.csv |
 | R11 | Transformer no clear change | test -0.49 [-1.15, +0.13]; val -0.12 (s0, s2) | report/tables/symmetric.csv |
 | R12 | BiLSTM symmetric: s0 -2.2, s2 -1.7; s1 +0.8 test, +1.9 val | -2.16, -1.73, +0.76; val -0.29, -1.92, +1.90 | report/tables/symmetric.csv |
 | R13 | s1 is also the full-session collapse; both decodings are longer than training windows (746 frames, whole session vs 622) | gap +9.38 | report/tables/gap.csv; PLAN.md "One checkpoint is fragile ..." |
-| R14 | First 0.4 s rises under symmetric decoding (contrary to our prediction) | BiGRU 26.6 -> 30.8, BiLSTM 23.1 -> 27.8 | report/tables/gap_window_position.csv; PLAN.md symmetric results |
-| R15 | First 0.4 s: deletions fall 6.0 / 5.0, insertions rise 9.2 / 5.9 | BiGRU del 9.0 -> 3.0, ins 3.2 -> 12.4; BiLSTM del 9.4 -> 4.4, ins 2.1 -> 8.0 | report/tables/window_position_sdi.csv |
-| R16 | Cross-boundary repeats within 12 frames: BiGRU 5.9 per 100 boundaries symmetric vs 0 windowed / full, 85% insertions; BiLSTM 2.3 vs 0.2 / 0.5 | BiGRU 5.85, 0.00, 0.00, 84.85%; BiLSTM 2.25, 0.24, 0.47 (78.95%) | report/tables/boundary_repeats.csv |
-| R17 | Many duplicates further apart: BiGRU 7.8 per 100 boundaries at 13-25 frames | 7.80 (windowed 0.18, full 0.35) | report/tables/boundary_repeats.csv |
+| R14 | Start of window does not stay unchanged under symmetric decoding (contrary to our prediction; text now qualitative) | BiGRU 26.6 -> 30.8, BiLSTM 23.1 -> 27.8 | report/tables/gap_window_position.csv; PLAN.md symmetric results |
+| R15 | First 0.4 s: deletions fall, insertions rise by more (text now qualitative) | BiGRU del 9.0 -> 3.0, ins 3.2 -> 12.4; BiLSTM del 9.4 -> 4.4, ins 2.1 -> 8.0 | report/tables/window_position_sdi.csv |
+| R16 | Cross-boundary repeats within 12 frames: BiGRU 5.9 per 100 boundaries symmetric vs 0 windowed, 85% insertions (BiLSTM values no longer in the text) | BiGRU 5.85, 0.00, 0.00, 84.85%; BiLSTM 2.25, 0.24, 0.47 (78.95%) | report/tables/boundary_repeats.csv |
+| R17 | Many duplicates further apart (13-25 frames; the 7.8 is no longer in the text) | 7.80 (windowed 0.18, full 0.35) | report/tables/boundary_repeats.csv |
 | R18 | Rule fixed before running (12 frames) | | PLAN.md boundary-rule prediction (written before the run) |
-| R19 | Rule: BiLSTM -0.1 test, -0.3 val; TDS / UniLSTM cost 0 | -0.11 [-0.20, -0.04]; val -0.26; TDS / UniLSTM 0.00 | report/tables/boundary_rule.csv |
-| R20 | BiGRU with the rule: 18.5 test, 1.6 below windowed on the same seeds | 18.50 vs 20.13 (s1, s2) = -1.63 | report/tables/boundary_rule.csv, groups.csv |
-| R21 | Val sweep: 16 and 25 frames would give BiGRU -0.5 and -0.6, no cost to causal models; not tested on test | -0.53, -0.61; TDS / UniLSTM +0.02 / +0.01 to +0.02 | report/tables/boundary_rule.csv |
+| R19 | Rule costs TDS / UniLSTM nothing (BiLSTM values now only via Table 2) | -0.11 [-0.20, -0.04]; val -0.26; TDS / UniLSTM 0.00 | report/tables/boundary_rule.csv |
+| R20 | BiGRU with the rule: 18.5 test, 1.6 below windowed on the same seeds (now in Table 2: 18.5 vs 20.1) | 18.50 vs 20.13 (s1, s2) = -1.63 | report/tables/boundary_rule.csv, groups.csv |
+| R21 | Val sweep: wider gaps would remove more, BiGRU -0.6 at 25 frames (16-frame value no longer in the text); not tested on test | -0.53, -0.61; TDS / UniLSTM +0.02 / +0.01 to +0.02 | report/tables/boundary_rule.csv |
 | R22 | Substitutions 12-16 of about 20-26 errors per 100 chars | sub: BiGRU 12.25, BiLSTM 12.09, CNN 13.25, TDS 14.37, UniLSTM 15.51, Xfmr 14.08 | report/tables/groups.csv |
 | R23 | About 80% of substitutions go to adjacent keys vs 12% at random | BiLSTM 80.38 vs 12.06; TDS 81.56 vs 12.06; range over groups (without failed lr 3e-4) 75.8-83.8 | report/tables/neighbours.csv |
 | R24 | Top confusions r<->t, s->e, u->i | | report/tables/confusions.csv |
@@ -115,6 +146,10 @@ The full-session means for BiGRU, CNN+BiLSTM and UniLSTM are new in the paper (P
 | D6 | 500 Hz loses nothing measurable at a quarter of the data rate | A9; 500 / 2000 = 1/4 |
 | D7 | BiLSTM most sensitive to longer inputs (level shift up to 9 points; one checkpoint degrades with about 6 s windows) | A15, R12, R13 (746 frames ≈ 6 s) |
 | D8 | Stitching on posteriors or matched training windows as future work | PLAN.md boundary reading (not tested) |
+| D10 | sEMG is conventionally recorded with a 20-500 Hz bandwidth; the decoders use 125-250 Hz but nothing measurable above 250 Hz | De Luca 1997, J. Appl. Biomech. 13(2):135-163, Recommendations: "bandwidth of 20 - 500 Hz with a roll-off at least 12 dB/octave"; R3-R5, A9-A10. The suggested wording "most sEMG power is roughly 20-250 Hz" was not found in De Luca 1997, so the paper does not attribute it |
+| D11 | Real-time comparison at fixed latency is a deployment constraint: the online handwriting decoder of Kaifosh et al. is causal | I1 |
+| D12 | Decoding choices moved CER as much as the choice among the better architectures | BiGRU symmetric + rule vs windowed -1.63 (R20); top four encoders within 1.30 test points (A6) |
+| D13 | Placeholder for one sentence on the related wrist-angle benchmark (to be written by Alexander; qualitative, no unpublished numbers) | |
 | D9 | Limitations: best TDS epoch 78 of 80; channel ablation designed but not run; fragility test could not run | PLAN.md Stage 0 result, Stage 2c, "Results of the final analysis" |
 
 ## Predictions that turned out wrong (stated as such in the paper or PLAN.md)

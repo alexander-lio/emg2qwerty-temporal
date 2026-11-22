@@ -81,24 +81,30 @@ SR = {  # model: val per rate, test windowed per rate (seed 0)
 }
 
 
+# Figures 2 and 3 are placed side by side at (close to) natural size, so their
+# text is set at 8.5-9 pt to stay readable in print.
+FS_SMALL = {"font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
+            "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "legend.fontsize": 8.5}
+
+
 def fig_sampling_rate(ax_val, ax_test):
     for ax, k, title in ((ax_val, 0, "val"), (ax_test, 1, "test (windowed)")):
         for name, color, dx in (("TDS", C1, -0.03), ("BiLSTM", C2, 0.03)):
-            ax.plot(RATES, SR[name][k], marker="o", ms=3.5, lw=1.5, color=color, label=f"{name}, seed 0")
+            ax.plot(RATES, SR[name][k], marker="o", ms=3.5, lw=1.5, color=color, label=name)
             seeds = STAGE1[name][k]
             ax.errorbar([2000 * 2 ** dx], [np.mean(seeds)], yerr=[np.std(seeds, ddof=1)], fmt="s", ms=3,
                         mfc="white", mec=color, ecolor=color, elinewidth=0.8, capsize=2)
         ax.set_xscale("log", base=2)
         ax.set_xticks(RATES, ["250", "500", "1k", "2k"])
         ax.minorticks_off()
-        ax.set_xlabel("sampling rate (Hz)")
         ax.set_title(title, color=INK)
         ax.set_ylim(15.5, 25)
     ax_val.set_ylabel("CER (%)")
+    ax_val.figure.supxlabel("sampling rate (Hz)", fontsize=9, color=INK, y=0.03)
     ax_val.errorbar([], [], yerr=[], fmt="s", ms=3, mfc="white", mec=MUTED, ecolor=MUTED,
-                    label="2 kHz, 3 seeds (mean $\\pm$ sd)")
-    ax_val.figure.legend(*ax_val.get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False,
-                         fontsize=5.5, bbox_to_anchor=(0.5, -0.02))
+                    label="3 seeds")
+    ax_val.legend(loc="upper right", frameon=False, handlelength=1.4, borderaxespad=0.1,
+                  labelspacing=0.3, handletextpad=0.4)
 
 
 # --------------------------------------------------------------------------
@@ -112,8 +118,8 @@ GAPS = {
     "UniLSTM": [-0.59, -0.35, -0.30],
     "CNN+BiLSTM": [-0.80, -0.95, -1.34],
     "BiGRU": [2.11, 0.06, 0.69],
-    "BiLSTM 2 kHz": [0.67, 9.38, -1.86],
-    "BiLSTM 0.25-1 kHz": [-0.09, 4.19, 7.39],  # 250, 500, 1000 Hz
+    "BiLSTM": [0.67, 9.38, -1.86],
+    "BiLSTM <2k": [-0.09, 4.19, 7.39],  # 250, 500, 1000 Hz
 }
 
 
@@ -126,9 +132,8 @@ def fig_full_gap(ax):
         color = C2 if n.startswith("BiLSTM") else C1
         jitter = np.linspace(-0.15, 0.15, len(GAPS[n]))
         ax.scatter(GAPS[n], i + jitter, s=14, color=color, edgecolor="white", linewidth=0.5, zorder=3)
-    ax.set_yticks(range(len(names)), names, fontsize=6.5)
-    ax.set_xlabel("full session $-$ windowed (points)")
-    ax.set_title("full-session gap, per checkpoint", color=INK)
+    ax.set_yticks(range(len(names)), names)
+    ax.set_xlabel("full $-$ windowed (points)")
 
 
 # --------------------------------------------------------------------------
@@ -170,16 +175,17 @@ def fig_window_sdi():
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     fig_architectures()
-    fig, axes = plt.subplots(1, 2, figsize=(3.2, 2.2), sharey=True)
-    fig_sampling_rate(axes[0], axes[1])
-    fig.tight_layout(w_pad=0.5, rect=(0, 0.1, 1, 1))
-    fig.savefig(OUT / "sampling_rate.pdf")
-    plt.close(fig)
-    fig, ax = plt.subplots(figsize=(2.3, 2.2))
-    fig_full_gap(ax)
-    fig.tight_layout()
-    fig.savefig(OUT / "full_gap.pdf")
-    plt.close(fig)
+    with plt.rc_context(FS_SMALL):
+        fig, axes = plt.subplots(1, 2, figsize=(3.1, 2.3), sharey=True)
+        fig_sampling_rate(axes[0], axes[1])
+        fig.tight_layout(w_pad=0.4, rect=(0, 0.02, 1, 1))
+        fig.savefig(OUT / "sampling_rate.pdf")
+        plt.close(fig)
+        fig, ax = plt.subplots(figsize=(2.25, 2.3))
+        fig_full_gap(ax)
+        fig.tight_layout()
+        fig.savefig(OUT / "full_gap.pdf")
+        plt.close(fig)
     fig_window_sdi()
     print("wrote", sorted(p.name for p in OUT.glob("*.pdf")))
 

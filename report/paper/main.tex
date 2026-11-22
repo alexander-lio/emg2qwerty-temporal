@@ -57,20 +57,18 @@ What the Temporal Model Buys in sEMG Keystroke Decoding}
 We compare six temporal encoders for CTC keystroke decoding on emg2qwerty subject
 \#89335547 while holding the front end, loss, optimiser, schedule, augmentation and
 decoding fixed: the TDS convolutional baseline, BiLSTM, BiGRU, a unidirectional LSTM,
-a CNN+BiLSTM hybrid and a Transformer, three seeds each. The BiLSTM has the lowest
-validation CER (17.8\%) and a test CER of 19.8\%; % src: PLAN.md Stage 1 table
-the unidirectional LSTM is 2.6 points worse, with a paired bootstrap interval that
-excludes zero, % src: report/tables/bootstrap.csv (bilstm-e80 - unilstm-e80, seeds+utterances)
-while the Transformer trails at 25.6\%. % src: PLAN.md Stage 1 table
-Downsampling the EMG from 2\,kHz to 1000 or 500\,Hz costs nothing on validation, while
+a CNN+BiLSTM hybrid and a Transformer, three seeds each. The BiLSTM reaches 19.8\% test
+CER. % src: PLAN.md Stage 1 table
+Removing its future context (unidirectional LSTM) costs 2.6 points, the only difference
+between encoders that survives seed noise; % src: report/tables/bootstrap.csv (bilstm-e80 - unilstm-e80, seeds+utterances)
+the other recurrent and convolutional encoders cannot be separated, and the Transformer
+trails. Downsampling the EMG to 500\,Hz loses nothing measurable on validation, while
 250\,Hz costs about 4 points. % src: PLAN.md Stage 2e table
-Because models are trained on 5\,s windows, we also study how the test session is
+Because models are trained on 5\,s windows, we also study how the long test session is
 decoded. Bidirectional RNNs lose keystrokes at the end of every decoding window;
-giving each window 1\,s of future context recovers them (BiGRU $-1.3$ points on test,
-$-1.0$ on validation) but makes adjacent windows emit some keystrokes twice.
-% src: report/tables/symmetric.csv, boundary_repeats.csv
-Decoding the whole session at once instead is unreliable for the BiLSTM (from
-$-1.9$ to $+9.4$ points across checkpoints). % src: report/tables/gap.csv
+giving each window 1\,s of future context recovers them (BiGRU $-1.3$ points) but makes
+adjacent windows emit some keystrokes twice. % src: report/tables/symmetric.csv, boundary_repeats.csv
+Decoding the whole session at once is unreliable for the BiLSTM. % src: report/tables/gap.csv
 \end{abstract}
 
 % ==========================================================================
@@ -85,6 +83,15 @@ keyboard can only have at the price of latency), to a longer past, or to neither
 answer it with a controlled comparison in which only the temporal encoder varies, and
 with a unidirectional LSTM that has unbounded past but no future, so that past and
 future context can be separated.
+
+The question matters because deployed sEMG decoders are causal. The handwriting decoder of
+\citet{kaifosh2025generic}, used for online text entry, is a conformer whose self-attention is
+restricted to a fixed local window before the current time step, so that it runs as a
+streaming model. % src: Kaifosh et al. 2025, Methods (handwriting model: "adjustments to ensure causality")
+The companion benchmark emg2pose \citep{salter2024emg2pose} likewise embeds the signal with a
+causal strided convolutional featurizer and a TDS network, so each output depends on a fixed
+window of past input. % src: Salter et al. 2024, Sec. on vemg2pose ("causal strided convolutional featurizer", TDS)
+Any accuracy gained from future context therefore has to be weighed against latency.
 
 Models are trained on 5\,s windows, but a test session is 18.8 minutes long. % src: PLAN.md Run table (622-frame windows); "windowed vs full-session" item (140,757 steps, 18.8 min)
 How the long session is cut up at test time turns out to matter as much as the choice
@@ -106,14 +113,14 @@ Our findings:
   TDS lie within 1.3 test points; BiLSTM vs TDS is $-1.3$ points but its interval includes
   zero once seed noise is resampled. The Transformer trails by about 6 points, and a lower
   learning rate made it worse. % src: PLAN.md Stage 1 table, Tuned Transformer; report/tables/bootstrap.csv
-  \item \textbf{500\,Hz is enough.} At 1000 and 500\,Hz validation CER is unchanged for TDS and
+  \item \textbf{500\,Hz loses nothing measurable on validation.} At 1000 and 500\,Hz validation CER is unchanged for TDS and
   BiLSTM (within $\pm 0.8$ points); at 250\,Hz (Nyquist 125\,Hz) both lose about 4 points.
   % src: PLAN.md Stage 2e table
   \item \textbf{Window edges create a decoding artefact for bidirectional models.} In the last
   0.4\,s of each 4\,s decoding window their error rate doubles, and the excess is almost all deletions. One second
   of extra future context removes this (BiGRU $-1.3$ test, $-1.0$ validation points) but
   converts deletions at the start of the next window into duplicated characters; a
-  pre-registered de-duplication rule recovers a further $0.3$ points for the BiGRU. TDS and the
+  de-duplication rule fixed before the analysis was run recovers a further $0.3$ points for the BiGRU. TDS and the
   unidirectional LSTM are unaffected by construction.
   % src: report/tables/window_position_sdi.csv, symmetric.csv, boundary_rule.csv
   \item \textbf{Whole-session decoding of a BiLSTM is fragile.} Across six BiLSTM checkpoints,
@@ -235,6 +242,12 @@ each table states its seeds. Re-decoding the same checkpoint on a GPU changed CE
   \label{fig:arch}
 \end{figure}
 
+For scale, the course handout reports a validation CER of about 30\% for the TDS baseline after
+40 epochs. % src: docs/final_project.pdf p.4 ("40 epochs and achieved a validation CER of 30%")
+Our own 40-epoch TDS run reached 23.1\% validation and 23.8\% test CER, and 80 epochs brought the
+same seed to 18.9\% and 20.6\% (three-seed TDS: 21.1\% test). Longer training thus accounts for 3.2
+of the 4.0 test points between our 40-epoch baseline and the BiLSTM (19.8\%), and the encoder for
+the rest. % src: PLAN.md Stage 0 result (tds-s0 23.11/23.77, tds-e80-s0 18.92/20.55); Stage 1 table
 Table~\ref{tab:arch} and Figure~\ref{fig:arch} show three tiers. The BiLSTM, CNN+BiLSTM, BiGRU
 and TDS lie within 1.3 validation and 1.3 test points of each other. % src: PLAN.md Stage 1 table (val 17.80-19.05, test 19.84-21.14)
 The validation order does not carry over between them: CNN+BiLSTM seed 1 has the lowest
@@ -256,26 +269,26 @@ shorten that plateau and reached 62.4\% validation CER, so the $10^{-3}$ row sta
 
 \begin{figure}[t]
   \centering
-  \begin{minipage}[t]{0.57\linewidth}
+  \begin{minipage}[t]{0.54\linewidth}
     \centering
     \includegraphics[width=\linewidth]{figures/sampling_rate.pdf}
-    \caption{CER against EMG sampling rate (seed 0). Open squares: the three-seed mean $\pm$ sd
-    at 2\,kHz, for scale.}
+    \caption{CER against EMG sampling rate (lines: seed 0). Open squares: the three-seed mean
+    $\pm$ sd at 2\,kHz, for scale.}
     % src: PLAN.md Stage 2e table; Stage 1 table
     \label{fig:rate}
   \end{minipage}\hfill
-  \begin{minipage}[t]{0.40\linewidth}
+  \begin{minipage}[t]{0.43\linewidth}
     \centering
     \includegraphics[width=\linewidth]{figures/full_gap.pdf}
-    \caption{Full-session minus windowed test CER, one dot per checkpoint (BiLSTM at
-    250/500/1000\,Hz in the bottom row).}
+    \caption{Full-session minus windowed test CER, one dot per checkpoint (bottom row: BiLSTM at
+    250, 500 and 1000\,Hz).}
     % src: report/tables/gap.csv; PLAN.md Stage 1 seed-0 results (lost seed-0 runs)
     \label{fig:gap}
   \end{minipage}
 \end{figure}
 
 Figure~\ref{fig:rate} shows the result. At 1000\,Hz validation CER changes by $-0.8$ (TDS) and $-0.6$
-(BiLSTM) points, at 500\,Hz by $-0.0$ and $+0.3$: at most 2.5 validation seed-sds (0.3), and small next to
+(BiLSTM) points, at 500\,Hz by $0.0$ and $+0.3$: at most 2.5 validation seed-sds (0.3), and small next to
 the loss at 250\,Hz. % src: PLAN.md Stage 2e table and reading
 At 250\,Hz both models lose about 4 validation points ($+4.0$, $+4.2$), more than ten seed-sds, and
 the test split agrees ($+3.7$ for TDS, $+1.5$ for BiLSTM). The test changes at 1000 and 500\,Hz
@@ -285,39 +298,67 @@ The information the models use therefore lies below 250\,Hz but reaches above 12
 
 \subsection{How the test session is decoded}
 
+\begin{table}[t]
+  \caption{CER (\%) of the same checkpoints under four test-time decodings, mean over the seeds
+  listed (the runs that could be re-decoded; Section~2). \emph{Windowed}: 4\,s windows as in
+  training (the headline). \emph{+1\,s}: the same windows with 1\,s of future input context
+  (symmetric decoding, 1\,s more latency). \emph{+rule}: +1\,s and the boundary de-duplication
+  rule (gap $\le$ 12 frames, fixed in advance). \emph{Full}: the whole session in one pass.
+  Validation is the validation session decoded like the test session, not the training-style
+  selection CER of Table~\ref{tab:arch}.}
+  \label{tab:decoding}
+  \centering
+  \small
+  \begin{tabular}{llrrrrrrr}
+    \toprule
+    & & \multicolumn{4}{c}{Test} & \multicolumn{3}{c}{Validation} \\
+    \cmidrule(lr){3-6} \cmidrule(lr){7-9}
+    Encoder & Seeds & Windowed & +1\,s & +rule & Full & Windowed & +1\,s & +rule \\
+    \midrule
+    BiGRU       & 1, 2    & 20.1 & 18.8 & \textbf{18.5} & 20.5 & 19.0 & 17.9 & 17.6 \\
+    BiLSTM      & 0, 1, 2 & 19.8 & 18.8 & 18.7 & 22.6 & 17.5 & 17.4 & \textbf{17.2} \\
+    CNN+BiLSTM  & 2       & 20.8 & 19.9 & 19.9 & 19.4 & 18.2 & 17.2 & 17.2 \\
+    TDS         & 0, 1    & 21.2 & 21.2 & 21.2 & 21.2 & 18.6 & 18.6 & 18.6 \\
+    UniLSTM     & 1, 2    & 22.5 & 22.5 & 22.5 & 22.1 & 20.3 & 20.3 & 20.3 \\
+    Transformer & 0, 2    & 25.7 & 25.2 & 25.2 & n/a  & 23.8 & 23.7 & 23.7 \\
+    \bottomrule
+  \end{tabular}
+  % src: report/tables/runs.csv (per-run windowed, symmetric, full, val windowed session,
+  %      val symmetric; means over the listed seeds); report/tables/boundary_rule.csv
+  %      (test CER symmetric + rule; val CER symmetric + "val: rule - symmetric, gap <= 12").
+  %      Exact values: CLAIMS.md, Table 2.
+\end{table}
+
+Table~\ref{tab:decoding} compares the decodings on the same checkpoints. Each departure from the
+training window layout has a different mechanism, and we take them in turn.
+
 \paragraph{Whole-session decoding.}
-Decoding the session in one pass changes nothing for TDS (exactly) and helps the unidirectional
-LSTM and the CNN+BiLSTM slightly ($-0.3$ and $-1.2$ points; the latter's interval excludes zero).
+For TDS it changes nothing, exactly, since each output sees only its own 1\,s of input; the
+unidirectional LSTM and the CNN+BiLSTM gain slightly (the latter's interval excludes zero).
 % src: report/tables/gap.csv
 For the BiLSTM it is erratic (Figure~\ref{fig:gap}): across six checkpoints (three seeds at 2\,kHz,
-three sampling rates) the change ranges from $-1.9$ to $+9.4$ points, with three checkpoints 4--9
-points worse. % src: report/tables/gap.csv; PLAN.md windowed vs full-session item
-The excess is a level shift, not a drift: for the three 2\,kHz seeds it is $+2.7$ points in both the
-first and the last third of the session (slope $-0.01$ points per minute), and no group's excess grows
-by more than 0.2 points from the first to the last minute. % src: report/tables/gap_drift.csv
-So the BiLSTM's full-session decoding is worse from the first minute, not because its state degrades
-over 18.8 minutes.
+three sampling rates) the change ranges from $-1.9$ to $+9.4$ points. % src: report/tables/gap.csv
+The excess is a level shift present from the first minute, not a drift: for the 2\,kHz seeds it is
+the same in the first and last third of the session, and no group's excess grows by more than 0.2
+points from the first to the last minute. % src: report/tables/gap_drift.csv (bilstm-e80 +2.7 both thirds, slope -0.01/min)
+So the BiLSTM's state does not degrade over the 18.8 minutes; it is offset from the start.
 
 \paragraph{Window edges.}
-Windowed decoding has a different weakness. The bidirectional models' error rate rises from 15--20
-errors per 100 characters mid-window to 34.8 (BiGRU) and 36.4 (BiLSTM) in the last 0.4\,s of each
-window, while TDS and the unidirectional LSTM stay flat (Figure~\ref{fig:sdi}).
-% src: report/tables/gap_window_position.csv
-The excess is deletions (22.0 and 23.5 per 100 characters, against 2--6 mid-window): a keystroke
-near the end of the window is missed, because its EMG continues past the last frame the window sees.
-% src: report/tables/window_position_sdi.csv
+Windowed decoding has a different weakness. The bidirectional models' error rate roughly doubles in
+the last 0.4\,s of each window, from 15--20 to about 35 errors per 100 characters, while TDS and the
+unidirectional LSTM stay flat (Figure~\ref{fig:sdi}). % src: report/tables/gap_window_position.csv (34.8 BiGRU, 36.4 BiLSTM)
+The excess is deletions: a keystroke near the end of the window is missed because its EMG continues
+past the last frame the window sees. % src: report/tables/window_position_sdi.csv (22.0, 23.5 del in last bin)
 If this is the cause, extra future context should remove it, and only for models that look ahead.
-That is what symmetric decoding does: the last-bin rate falls to 17.7 for both models, mostly through
-fewer deletions (3.9 and 3.7). % src: report/tables/gap_window_position.csv, window_position_sdi.csv
-Over the whole session the BiGRU improves by $1.3$ test points ($[-1.9, -0.7]$) and $1.0$ validation
-points, on both seeds; the CNN+BiLSTM by $0.8$ and $1.0$ (one seed); TDS and the unidirectional LSTM by
-exactly 0. The Transformer shows no clear change ($-0.5$ test, $-0.1$ validation).
-% src: report/tables/symmetric.csv
-The BiLSTM improves on two seeds ($-2.2$ and $-1.7$ test) but gets worse on the third ($+0.8$ test,
-$+1.9$ validation); this is also the seed whose full-session CER jumped by 9.4 points. Both decodings
-feed the model inputs longer than its training windows (746 frames and the whole session, against
-622), so we read this as one checkpoint being fragile to longer inputs, not as a property of the
-architecture. % src: report/tables/symmetric.csv, gap.csv; PLAN.md "One checkpoint is fragile..."
+That is what symmetric decoding does. The end-of-window deletions disappear, and the BiGRU improves
+on both seeds and both splits ($-1.3$ test points, 95\% interval $[-1.9, -0.7]$; $-1.0$
+validation), the CNN+BiLSTM similarly, TDS and the unidirectional LSTM by exactly 0, and the
+Transformer not clearly. % src: report/tables/window_position_sdi.csv, symmetric.csv
+The BiLSTM improves on two seeds but gets worse on the third ($+0.8$ test, $+1.9$ validation), the
+same seed whose full-session CER jumped by 9.4 points. Both decodings feed the model inputs longer
+than its training windows (746 frames and the whole session, against 622), so we read this as one
+checkpoint being fragile to longer inputs, not as a property of the architecture.
+% src: report/tables/symmetric.csv, gap.csv; PLAN.md "One checkpoint is fragile..."
 
 \begin{figure}[t]
   \centering
@@ -330,27 +371,19 @@ architecture. % src: report/tables/symmetric.csv, gap.csv; PLAN.md "One checkpoi
 \end{figure}
 
 \paragraph{Duplicates at the window boundary.}
-Symmetric decoding did not leave the start of the window unchanged, as we had predicted: the error
-rate in the first 0.4\,s rose from 26.6 to 30.8 (BiGRU) and from 23.1 to 27.8 (BiLSTM).
-% src: report/tables/gap_window_position.csv; PLAN.md symmetric results (prediction was wrong)
-The split in Figure~\ref{fig:sdi} shows a trade: deletions there fall by 6.0 and 5.0 per 100 characters,
-insertions rise by 9.2 and 5.9. % src: report/tables/window_position_sdi.csv
+Symmetric decoding did not leave the start of the window unchanged, as we had predicted. There,
+deletions fell but insertions rose by more (Figure~\ref{fig:sdi}, bottom). % src: report/tables/window_position_sdi.csv; PLAN.md symmetric results (prediction was wrong)
 A keystroke near the boundary is now emitted by window $k$, which sees it through its future context,
-and often again by window $k+1$, which sees it in its past context. Counting identical consecutive
-characters on the two sides of a boundary confirms this. Within 12 frames (96\,ms) there are 5.9 such
-pairs per 100 boundaries for the BiGRU under symmetric decoding, against none under windowed or
-full-session decoding, and 85\% of them are scored as an insertion; the BiLSTM shows 2.3 against 0.2
-and 0.5. % src: report/tables/boundary_repeats.csv
-Many duplicates are further apart than we expected: 7.8 pairs per 100 boundaries for the BiGRU fall at
-13--25 frames. % src: report/tables/boundary_repeats.csv
-We had fixed a test-time rule before running this analysis: drop window $k+1$'s first character if it
-repeats window $k$'s last one within 12 frames. It improves the BiGRU by $0.3$ points on test
-($[-0.5, -0.2]$) and validation, and the BiLSTM by $0.1$ on test and $0.3$ on validation; it costs TDS and
-the unidirectional LSTM nothing. % src: report/tables/boundary_rule.csv
-With the rule the BiGRU reaches 18.5\% test CER, $1.6$ points below its windowed CER on the same seeds.
-% src: report/tables/boundary_rule.csv (18.50), groups.csv (20.13)
-On validation, wider gaps of 16 and 25 frames would remove more ($-0.5$ and $-0.6$ for the BiGRU) at no
-cost to the causal models; we did not evaluate them on test. % src: report/tables/boundary_rule.csv (val sweep)
+and often again by window $k+1$, which sees it in its past context. Counting identical characters on
+the two sides of a boundary confirms this: within 12 frames (96\,ms) there are 5.9 such pairs per 100
+boundaries for the BiGRU under symmetric decoding and none under windowed decoding, and 85\% of them
+are scored as insertions. Many pairs are further apart than we expected (13--25 frames).
+% src: report/tables/boundary_repeats.csv
+A rule fixed before the analysis was run, which drops window $k+1$'s first character if it repeats
+window $k$'s last one within 12 frames, improves the BiGRU by $0.3$ points on both splits (test
+interval $[-0.5, -0.2]$) and costs the causal models nothing. % src: report/tables/boundary_rule.csv
+On validation, wider gaps would remove more ($-0.6$ for the BiGRU at 25 frames); we did not evaluate
+them on test. % src: report/tables/boundary_rule.csv (val sweep)
 
 \subsection{Error structure}
 Substitutions dominate every model (12--16 of about 20--26 errors per 100 characters).
@@ -374,15 +407,20 @@ about 1--1.6 points to the BiGRU. % src: report/tables/bootstrap.csv, symmetric.
 For a real-time keyboard this advantage has a price in latency. The causal TDS and unidirectional LSTM
 emit each character as soon as its frame arrives, while the bidirectional models already see up to
 4\,s of future within a window, and symmetric decoding adds a further second. A fair real-time
-comparison holds latency fixed. Within the better tier, recurrent cell type (LSTM vs GRU) and an
+comparison holds latency fixed, and this is a deployment constraint rather than a preference: the
+online handwriting decoder of \citet{kaifosh2025generic} is causal by design.
+% src: Kaifosh et al. 2025, Methods (streaming conformer, attention only on a window before the current step)
+Within the better tier, recurrent cell type (LSTM vs GRU) and an
 added convolutional stage made no separable difference at three seeds.
 The Transformer's deficit is consistent with too little data for attention trained from scratch
 (about 4\,h) under a schedule tuned for the baseline; we tried one learning rate, which made it worse,
 and did not test convolutional subsampling or longer training. % src: PLAN.md Tuned Transformer
 
 \paragraph{Bandwidth.}
-The decoders do not use the EMG content above 250\,Hz, which agrees with the usual sEMG power band,
-but they do use the 125--250\,Hz band. A 500\,Hz device would therefore lose nothing measurable here,
+The decoders use the 125--250\,Hz band but nothing measurable above 250\,Hz. Surface EMG is
+conventionally recorded with a 20--500\,Hz bandwidth \citep{deluca1997semg}, so for these decoders
+the upper half of the recommended band carries no usable information. % src: De Luca 1997, Recommendations ("bandwidth of 20 - 500 Hz"); PLAN.md Stage 2e
+A 500\,Hz device would therefore lose nothing measurable here,
 at a quarter of the data rate. The 250\,Hz result holds on both splits; the 1000 and 500\,Hz results
 rest on one seed per rate and on validation, and the smaller MLP input at low rates is a confound we
 did not control. % src: PLAN.md Stage 2e reading and confounds
@@ -394,7 +432,13 @@ degrades with 6\,s windows. TDS is immune by construction, since its output depe
 however the session is cut. The window-edge analysis shows that symmetric context and a de-duplication
 rule recover most of the edge loss, but a rule on the decoded text is a patch. Stitching windows on
 the frame posteriors in an overlap region, or training on windows whose context matches the decoding,
-would address the cause.
+would address the cause. Taken together, decoding choices moved CER as much as the choice among the
+better architectures did.
+% src: report/tables/boundary_rule.csv + groups.csv (BiGRU -1.6 symmetric+rule vs windowed);
+%      PLAN.md Stage 1 table (top four encoders within 1.3 test points)
+% PLACEHOLDER: one sentence on the related wrist-angle regression benchmark, to be written by Alexander
+% (qualitative only, no unpublished numbers). Do not fill in automatically.
+\textcolor{red}{\textbf{[PLACEHOLDER: one sentence on the related wrist-angle benchmark, to be written by the author.]}}
 
 \paragraph{Limitations.}
 One subject and one test session; three seeds per architecture, two in the error analyses of BiGRU,
@@ -429,6 +473,11 @@ K.~Cho, B.~van Merri{\"e}nboer, C.~Gulcehre, D.~Bahdanau, F.~Bougares, H.~Schwen
   translation.
 \newblock In \emph{Proc.\ EMNLP}, 2014.
 
+\bibitem[De~Luca(1997)]{deluca1997semg}
+C.~J. De~Luca.
+\newblock The use of surface electromyography in biomechanics.
+\newblock \emph{Journal of Applied Biomechanics}, 13(2):135--163, 1997.
+
 \bibitem[Efron and Tibshirani(1993)]{efron1993bootstrap}
 B.~Efron and R.~J. Tibshirani.
 \newblock \emph{An Introduction to the Bootstrap}.
@@ -450,6 +499,11 @@ S.~Hochreiter and J.~Schmidhuber.
 \newblock Long short-term memory.
 \newblock \emph{Neural Computation}, 9(8):1735--1780, 1997.
 
+\bibitem[Kaifosh et~al.(2025)]{kaifosh2025generic}
+P.~Kaifosh, T.~R. Reardon, and CTRL-labs at Reality Labs.
+\newblock A generic non-invasive neuromotor interface for human-computer interaction.
+\newblock \emph{Nature}, 645(8081):702--711, 2025.
+
 \bibitem[Kingma and Ba(2015)]{kingma2015adam}
 D.~P. Kingma and J.~Ba.
 \newblock Adam: A method for stochastic optimization.
@@ -465,6 +519,14 @@ D.~S. Park, W.~Chan, Y.~Zhang, C.-C. Chiu, B.~Zoph, E.~D. Cubuk, and Q.~V. Le.
 \newblock {SpecAugment}: A simple data augmentation method for automatic speech recognition.
 \newblock In \emph{Proc.\ Interspeech}, 2019.
 
+\bibitem[Salter et~al.(2024)]{salter2024emg2pose}
+S.~Salter, R.~Warren, C.~Schlager, A.~Spurr, S.~Han, R.~Bhasin, Y.~Cai, P.~Walkington,
+  A.~Bolarinwa, R.~Wang, N.~Danielson, J.~Merel, E.~Pnevmatikakis, and J.~Marshall.
+\newblock emg2pose: A large and diverse benchmark for surface electromyographic hand pose
+  estimation.
+\newblock In \emph{Advances in Neural Information Processing Systems (Datasets and Benchmarks
+  Track)}, 2024.
+
 \bibitem[Schuster and Paliwal(1997)]{schuster1997brnn}
 M.~Schuster and K.~K. Paliwal.
 \newblock Bidirectional recurrent neural networks.
@@ -474,7 +536,8 @@ M.~Schuster and K.~K. Paliwal.
 V.~Sivakumar, J.~Seely, A.~Du, S.~R. Bittner, A.~Berenzweig, A.~Bolarinwa, A.~Gramfort, and M.~I.
   Mandel.
 \newblock emg2qwerty: A large dataset with baselines for touch typing using surface electromyography.
-\newblock \emph{arXiv:2410.20081}, 2024.
+\newblock In \emph{Advances in Neural Information Processing Systems (Datasets and Benchmarks
+  Track)}, 2024.
 
 \bibitem[Vaswani et~al.(2017)]{vaswani2017attention}
 A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez, {\L}.~Kaiser, and
