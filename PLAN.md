@@ -307,10 +307,18 @@ Method:
 - It runs in every test pass (`--test_future_frames 124`, a test-time setting, not part of the run config), so `--retest` adds it to existing runs. The notebook retests every e80 and sampling-rate run.
 - Checked in `tests/check_encoders.py`: identical to plain windowed decoding, bitwise (max diff 0), for TDS and UniLSTM. It differs for BiLSTM, BiGRU, CNN+BiLSTM and the Transformer, and it equals "decode window + 124 frames, keep the first 498" for every encoder, including the last windows where the session runs out of future frames.
 - Reported next to the windowed CER, not instead of it. The headline stays `test/CER`, the decoding that matches the training window layout. The decoding mode is not selected on test.
+- Val as well as test: the same retest decodes the validation session exactly like the test session, windowed (`val_win/CER`) and symmetric (`val_sym/CER`). The effect on val is `val_sym - val_win`: same checkpoint, only the right context differs.
+  - `val/CER` is not comparable here, because it comes from the training-style windows of the val dataset. It stays the selection metric.
+  - The claim "future context at window edges helps the bidirectional models" is made only if val and test agree in sign and rough size.
+- **Latency.** Symmetric decoding cannot emit a window's last frame until 124 more frames (1 s) of EMG have arrived, so it adds 1 s of output latency.
+  - It is an offline-accuracy result (decoding a finished recording), not a free gain for real-time typing.
+  - The bidirectional models need future input at any decoding mode; the symmetric mode only makes the amount explicit and the same at every emitted frame.
+  - TDS and UniLSTM need no lookahead: their emissions are final as soon as the frame arrives, within the model's own causal receptive field, and the symmetric mode does not change them.
+  - The report should compare models at equal latency when it talks about real-time use: the windowed numbers for TDS/UniLSTM against the bidirectional models' windowed numbers, with the caveat that even those see up to 4 s of future inside a window.
 
 **Prediction, written before running:**
-1. TDS and UniLSTM: `test_sym/CER` equals `test/CER` exactly, for every seed and sampling rate. This is guaranteed by construction; it checks the plumbing.
-2. BiLSTM, BiGRU, CNN+BiLSTM and the Transformer improve, and the improvement sits in the last 0.4 s of each window. In the window-position table their symmetric curve should be about flat at the mid-window level (15-20 errors/100 instead of 27-36).
+1. TDS and UniLSTM: `test_sym/CER` equals `test/CER` and `val_sym/CER` equals `val_win/CER` exactly, for every seed and sampling rate. This is guaranteed by construction; it checks the plumbing.
+2. BiLSTM, BiGRU, CNN+BiLSTM and the Transformer improve on both val (`val_sym < val_win`) and test, and the improvement sits in the last 0.4 s of each window (window position is shown for test only). In the window-position table their symmetric curve should be about flat at the mid-window level (15-20 errors/100 instead of 27-36).
    - Size, roughly: the last bin holds a tenth of the characters and is about 15 points worse, so flattening it is worth about 1.5 points of CER. Somewhat more if the 0.4-0.8 s bin also improves.
    - The first-bin rise (past side) should stay, since past context is unchanged.
 3. If the bidirectional models improve by about that much, the remaining BiLSTM vs UniLSTM gap (about 2.8 points under windowed decoding) is a lower bound on what future context is worth. The windowed decoding understates it.

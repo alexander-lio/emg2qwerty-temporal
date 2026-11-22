@@ -242,7 +242,9 @@ def load_runs(runs_dir: Path, gt: dict, blank: int, labels_to_str, ignore: dict,
                "test_cer": res.get("test_metrics", {}).get("test/CER"),
                "full_cer": res.get("test_metrics", {}).get("test_full/CER"),
                "full_status": res.get("test_full", {}).get("status"),
-               "sym_cer": res.get("test_metrics", {}).get("test_sym/CER"), "phases": {}}
+               "sym_cer": res.get("test_metrics", {}).get("test_sym/CER"),
+               "val_win_cer": res.get("val_metrics", {}).get("val_win/CER"),
+               "val_sym_cer": res.get("val_metrics", {}).get("val_sym/CER"), "phases": {}}
         for phase in PHASES:
             if f"{phase}__target_text" not in npz.files:
                 continue
@@ -317,18 +319,24 @@ def table_runs(rep, runs, n):
         w = rates(r["phases"]["test"], n)
         gap = r["full_cer"] - r["test_cer"] if r["full_cer"] is not None and r["test_cer"] is not None else None
         sgap = r["sym_cer"] - r["test_cer"] if r["sym_cer"] is not None and r["test_cer"] is not None else None
-        rows.append([r["name"], r["seed"], r["val_cer"], r["test_cer"], w["CER"], r["sym_cer"], sgap,
+        vgap = (r["val_sym_cer"] - r["val_win_cer"]
+                if r["val_sym_cer"] is not None and r["val_win_cer"] is not None else None)
+        rows.append([r["name"], r["seed"], r["val_cer"], r["val_win_cer"], r["val_sym_cer"], vgap,
+                     r["test_cer"], w["CER"], r["sym_cer"], sgap,
                      r["full_cer"], gap, r["full_status"], w["sub"], w["del"], w["ins"]])
-    rep.table("runs", "Runs", ["run", "seed", "val CER", "test CER (windowed)", "recomputed",
+    rep.table("runs", "Runs", ["run", "seed", "val CER", "val CER (windowed session)", "val CER (symmetric)",
+                               "val: symmetric - windowed", "test CER (windowed)", "recomputed",
                                "test CER (symmetric)", "symmetric - windowed",
                                "test CER (full)", "full - windowed", "full session", "sub", "del", "ins"], rows,
               "Rates in % of target characters; sub/del/ins for windowed decoding. 'recomputed' is the CER from "
               "the saved predictions and must equal the logged test CER. 'symmetric': the same windows with "
               "124 extra future frames (1 s) as right context, emissions unchanged (empty: run not retested "
-              "with that mode yet).")
+              "with that mode yet). 'val CER' comes from training-style windows (the selection metric); the "
+              "val session is also decoded like the test session, windowed and symmetric, so the symmetric "
+              "effect can be read on val (same checkpoint, only the right context differs).")
     for r in rows:
-        if r[3] is not None and abs(r[3] - r[4]) > 0.01:
-            print(f"WARNING: {r[0]}: logged test CER {r[3]} != recomputed {r[4]:.2f}")
+        if r[6] is not None and abs(r[6] - r[7]) > 0.01:
+            print(f"WARNING: {r[0]}: logged test CER {r[6]} != recomputed {r[7]:.2f}")
 
 
 def table_groups(rep, groups, n):
@@ -337,11 +345,15 @@ def table_groups(rep, groups, n):
         sdi = [rates(r["phases"]["test"], n) for r in rs]
         rows.append([g, len(rs), mean_sd([r["val_cer"] for r in rs]), mean_sd([r["test_cer"] for r in rs]),
                      mean_sd([r["sym_cer"] for r in rs]),
+                     mean_sd([r["val_sym_cer"] - r["val_win_cer"] for r in rs
+                              if r["val_sym_cer"] is not None and r["val_win_cer"] is not None]),
+                     mean_sd([r["sym_cer"] - r["test_cer"] for r in rs if r["sym_cer"] is not None]),
                      mean_sd([r["full_cer"] for r in rs if r["full_status"] == "done"]),
                      mean_sd([s["sub"] for s in sdi]), mean_sd([s["del"] for s in sdi]),
                      mean_sd([s["ins"] for s in sdi])])
     rep.table("groups", "Groups (mean ± sd over seeds)",
-              ["group", "seeds", "val CER", "test CER (windowed)", "test CER (symmetric)", "test CER (full)",
+              ["group", "seeds", "val CER", "test CER (windowed)", "test CER (symmetric)",
+               "val: symmetric - windowed", "test: symmetric - windowed", "test CER (full)",
                "sub", "del", "ins"], rows,
               "Substitution / deletion / insertion rates in % of target characters (windowed decoding). "
               "Deletion = target character missed; insertion = extra predicted character. sd uses ddof=1.")
@@ -481,10 +493,17 @@ def decoding_diff_table(rep, groups, gt, B, seed, phase, cer_key, name, title, n
         obs, lo, hi, p = paired_bootstrap(Ex, Ew, N, B, np.random.default_rng(seed), True,
                                           same_checkpoints=True)
         per_seed = ", ".join(f"s{r['seed']} {r[cer_key] - r['test_cer']:+.2f}" for r in rs)
-        rows.append([g, len(rs), per_seed, obs, lo, hi, fmt(p, 4)])
+        row = [g, len(rs), per_seed, obs, lo, hi, fmt(p, 4)]
+        if phase == "test_sym":   # the same comparison on the val session
+            vd = [(r["seed"], r["val_sym_cer"] - r["val_win_cer"]) for r in rs
+                  if r["val_sym_cer"] is not None and r["val_win_cer"] is not None]
+            row += [", ".join(f"s{sd} {x:+.2f}" for sd, x in vd), np.mean([x for _, x in vd]) if vd else None]
+        rows.append(row)
     if rows:
-        rep.table(name, title, ["group", "seeds", "per seed", "mean difference (points)", "95% low", "95% high",
-                                "p (two-sided)"], rows, note)
+        header = ["group", "seeds", "per seed", "mean difference (points)", "95% low", "95% high", "p (two-sided)"]
+        if phase == "test_sym":
+            header += ["val: per seed", "val: mean difference"]
+        rep.table(name, title, header, rows, note)
     else:
         print(f"{name}: no run has {phase} predictions yet; table skipped")
 
@@ -501,7 +520,9 @@ def table_gap(rep, groups, gt, B, seed, plt):
         "Negative = 1 s of future context after each window helps. Same windows and emitted frames; the "
         "symmetric mode only adds 124 input frames on the right of each window. Paired bootstrap over "
         "utterances and seeds (same checkpoint decoded both ways). TDS and UniLSTM must show exactly 0: "
-        "neither looks ahead.")
+        "neither looks ahead. The val columns repeat the comparison on the validation session (decoded like "
+        "the test session); the claim needs both splits to agree. Symmetric decoding waits for 1 s of future "
+        "input, so it is an offline-accuracy result: it adds 1 s of output latency.")
 
     # Error rate by position inside the decoding window, for every decoding mode a group has
     edges_w = np.arange(0, WINDOW_EMIT_FRAMES + 50, 50)

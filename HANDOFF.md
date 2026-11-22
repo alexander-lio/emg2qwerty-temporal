@@ -115,13 +115,18 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
   - Checked: `tests/check_encoders.py` gives max diff 0 vs windowed for TDS and UniLSTM, differences for the other four, and correct handling of the last windows. A CPU retest of two smoke runs (BiLSTM with `--ckpt`, TDS) writes test_sym metrics and npz entries.
   - The prediction is in PLAN.md, written before running.
   - In the outputs: summary() has a 'test CER (symmetric)' column. analyze.py adds columns in runs/groups, a `symmetric` bootstrap table, a symmetric row in the window-position table and figure, and a `gap_drift` table.
+  - **On val too (Alexander's request):** the same pass decodes the val session like the test session, windowed and symmetric (`val_win/CER`, `val_sym/CER` in results.json `val_metrics`; `val_session_cers()` in train.py, outside Lightning).
+    - The val effect is val_sym - val_win. `val/CER` (training-style windows) is a different decoding and stays the selection metric.
+    - The val columns show up in summary(), in analyze.py's runs and groups tables and in the symmetric table. The claim needs val and test to agree.
+    - CPU smoke retest OK (val session about 8 s for both passes on the Mac).
+  - **Latency:** symmetric decoding waits for 1 s of future EMG, so it is an offline-accuracy result, not a free gain for real-time typing; TDS and UniLSTM need no lookahead. This is in PLAN.md and in the analyze.py table note.
 - **Level shift, not drift:** the full-session BiLSTM excess is there from minute 0 and does not grow (PLAN.md, the analysis item). The wording in analyze.py and report/analysis.md is fixed. analysis.md has a hand-added level-shift table until the next regeneration. Do not write "state degrades over time" in the report.
 
 ## Next steps, in order
 
 1. In Colab: pull, then rerun the setup and run-helper cells.
 2. Run the unilstm/cnn-rnn seed-0 cell. Check that val CER is unchanged, or that the run is marked with a reason.
-3. Run the symmetric-context cell (retests every e80 and sampling-rate run; a few minutes each). Check that TDS and UniLSTM show 0.00 for symmetric - windowed.
+3. Run the symmetric-context cell (retests every e80 and sampling-rate run; a few minutes each). Check that TDS and UniLSTM show 0.00 for symmetric - windowed on both val and test. Runs already retested with 3dcc09a (test_sym but no val_sym) are retested again.
 4. Rerun the analysis cell, copy the output into `report/` (this replaces the hand-added level-shift note with the generated `gap_drift` table), and commit it. Compare the symmetric results with the prediction in PLAN.md.
 5. Then the report.
 

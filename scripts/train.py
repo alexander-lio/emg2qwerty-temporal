@@ -35,7 +35,10 @@ names the best checkpoint) may belong to the restart, not the original run.
 Test passes: windowed (`test/CER`, the headline), symmetric-context windowed
 (`test_sym/CER`: the same windows with --test_future_frames extra future
 frames, default 124; 0 turns it off; see src/lightning_module.py), and full
-session (`test_full/CER`). --test_future_frames is a test-time setting, not
+session (`test_full/CER`). The validation session is also decoded the way the
+test session is, windowed (`val_win/CER`) and symmetric (`val_sym/CER`), so
+the symmetric-context effect can be read on val (val_sym - val_win) and not
+on test alone. `val/CER` (training-style windows) stays the selection metric. --test_future_frames is a test-time setting, not
 part of the run config, so it can change on --retest.
 """
 
@@ -375,6 +378,46 @@ def make_loaders(args, train_ds, val_ds, test_ds):
     return train_loader, val_loader, test_loader
 
 
+@torch.no_grad()
+def val_session_cers(module, args) -> dict:
+    """The validation session decoded the way the test session is: as one
+    sequence through forward_windowed, without (val_win) and with (val_sym)
+    --test_future_frames of extra right context. val/CER itself comes from the
+    training-style windows of the val dataset and is not the same decoding, so
+    the symmetric-context effect on val is val_sym - val_win (same checkpoint,
+    only the right context differs). Runs outside Lightning: the module is
+    in eval mode and nothing is logged or trained."""
+    from emg2qwerty.data import LabelData
+    from emg2qwerty.metrics import CharacterErrorRates
+
+    session_splits = load_session_list(Path(args.config_path))
+    fe = front_end(args.sample_rate_hz)
+    ds = ConcatDataset([
+        WindowedEMGDataset(Path(args.data_root) / f"{s}.hdf5", transform=build_transforms(fe, train=False),
+                           window_length=None, padding=(0, 0), jitter=False)
+        for s in session_splits["val"]
+    ])
+    loader = DataLoader(ds, batch_size=1, shuffle=False, collate_fn=WindowedEMGDataset.collate)
+    device = torch.device("cuda" if args.accelerator != "cpu" and torch.cuda.is_available() else "cpu")
+    module = module.to(device).eval()
+    out, t0 = {}, time.time()
+    modes = [("val_win", 0)] + ([("val_sym", args.test_future_frames)] if args.test_future_frames > 0 else [])
+    for name, future in modes:
+        metric = CharacterErrorRates()
+        for batch in loader:
+            inputs = batch["inputs"].to(device)
+            emissions = module.forward_windowed(inputs, future=future)
+            lengths = batch["input_lengths"] - (inputs.shape[0] - emissions.shape[0])
+            preds = module.decoder.decode_batch(emissions=emissions.cpu().numpy(),
+                                                emission_lengths=lengths.numpy())
+            targets, tlens = batch["targets"].numpy(), batch["target_lengths"].numpy()
+            for i, pred in enumerate(preds):
+                metric.update(prediction=pred, target=LabelData.from_labels(targets[: tlens[i], i]))
+        out[f"{name}/CER"] = metric.compute()["CER"]
+    out["val_session_time_s"] = round(time.time() - t0, 1)
+    return out
+
+
 def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loader, results):
     """Validate + test the best checkpoint, write results.json and
     test_predictions.npz. `results` holds the run-level fields to save."""
@@ -391,6 +434,9 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
     test_time = time.time() - t0
     log(f"test done in {test_time:.0f} s (windowed pass {module.test_windowed_time_s} s); "
         f"full session: {module.test_full_info}")
+    log("val session decoded like the test session: windowed and symmetric context")
+    val_session = val_session_cers(module, args)
+    log(f"val session: {val_session}")
 
     results.update({
         "test_decode_time_s": test_time,
@@ -399,7 +445,9 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
         "test_sym": ({"future_frames": args.test_future_frames, "time_s": module.test_sym_time_s}
                      if args.test_future_frames > 0 else {"status": "off"}),
         "best_checkpoint": best_path,
-        "val_metrics": val_results[0] if val_results else {},
+        "val_metrics": {**(val_results[0] if val_results else {}),
+                        **{k: v for k, v in val_session.items() if k.endswith("/CER")}},
+        "val_session_time_s": val_session["val_session_time_s"],
         "test_metrics": test_results[0] if test_results else {},
     })
     np.savez_compressed(
@@ -410,7 +458,9 @@ def evaluate_and_save(trainer, best_path, args, output_dir, val_loader, test_loa
     with open(output_dir / "results.json", "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nResults saved to {output_dir / 'results.json'}")
-    print(f"Val CER: {results['val_metrics'].get('val/CER', 'N/A')}")
+    print(f"Val CER: {results['val_metrics'].get('val/CER', 'N/A')}  (val session decoded like test: "
+          f"windowed {results['val_metrics'].get('val_win/CER', 'N/A')}, "
+          f"symmetric {results['val_metrics'].get('val_sym/CER', 'N/A')})")
     print(f"Test CER (windowed, headline): {results['test_metrics'].get('test/CER', 'N/A')}")
     print(f"Test CER (windowed, symmetric context +{args.test_future_frames} future frames): "
           f"{results['test_metrics'].get('test_sym/CER', 'N/A')}")
