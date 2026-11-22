@@ -140,11 +140,14 @@ Google Drive: `MyDrive/emg2qwerty_data/89335547/` (same 18 files), runs go to `M
 
 ## Next steps, in order
 
+**Analysis freeze (Alexander, 2026-11-22):** after the Colab run below, the analysis is frozen: no new experiments, decoding modes or tables. Step 4's report/ is the final analysis; whatever its tables show (including predictions that turn out wrong) goes into the report as it is. Next is the report draft.
+
+
 1. In Colab: pull, then rerun the setup and run-helper cells.
 2. Run the symmetric-context cell. Check its plan: the runs listed above should show "full retest", and the runs already done should show "val predictions only". Rerun the cell after a disconnect.
 3. Check that TDS and UniLSTM show 0.00 on both splits for the new runs, and that bilstm-sr500/sr1000 match the fragility prediction in PLAN.md.
 4. Rerun the analysis cell, copy the output into `report/`, commit it. Compare `window_position_sdi`, `boundary_repeats` and `boundary_rule` with the predictions in PLAN.md (boundary analysis section).
-5. Then the report.
+5. Freeze. Then the report draft.
 
 ## Open questions / issues
 
