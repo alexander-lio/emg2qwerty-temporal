@@ -4,7 +4,7 @@ Pooled over seeds. '% adjacent if random': expected share if the wrong key were 
 
 | group | substitutions | both on main block | % adjacent | % adjacent if random | % same key, other case |
 |---|---|---|---|---|---|
-| bigru-e80 | 1132 | 1084 | 80.17 | 11.98 | 0.00 |
+| bigru-e80 | 1134 | 1085 | 80.09 | 11.98 | 0.00 |
 | bilstm-e80 | 1678 | 1616 | 80.38 | 12.06 | 0.00 |
 | bilstm-sr1000-e80 | 506 | 488 | 83.81 | 12.04 | 0.00 |
 | bilstm-sr250-e80 | 659 | 625 | 77.12 | 11.95 | 0.00 |
@@ -15,6 +15,6 @@ Pooled over seeds. '% adjacent if random': expected share if the wrong key were 
 | tds-sr1000-e80 | 632 | 606 | 81.35 | 12.04 | 0.00 |
 | tds-sr250-e80 | 751 | 715 | 75.80 | 12.05 | 0.00 |
 | tds-sr500-e80 | 649 | 619 | 80.61 | 12.13 | 0.00 |
-| unilstm-e80 | 1436 | 1377 | 80.54 | 12.10 | 0.00 |
+| unilstm-e80 | 1435 | 1376 | 80.52 | 12.10 | 0.00 |
 | xfmr-e80 | 1955 | 1815 | 78.24 | 12.04 | 0.00 |
 | xfmr-lr3e-4-e80 | 270 | 216 | 40.74 | 11.97 | 0.00 |
