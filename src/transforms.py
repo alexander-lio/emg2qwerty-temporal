@@ -1,6 +1,6 @@
 """Transforms added on top of the course pipeline (emg2qwerty.transforms).
 
-Sampling-rate experiment (PLAN.md, Stage 2)
+Sampling-rate experiment
 -------------------------------------------
 The recordings are 2 kHz. `Downsample(factor)` low-pass filters and decimates
 the raw EMG to 2000/factor Hz before the spectrogram. `front_end(rate)` then
@@ -16,7 +16,7 @@ same 32 ms:
 So every model still sees 125 frames/s and the same window/label layout, and
 the encoders are unchanged. What does change, besides the information in the
 signal: the per-band MLP gets fewer inputs (528 -> 80; a confound recorded
-in PLAN.md), and the SpecAugment frequency-mask width is scaled with the
+in the report), and the SpecAugment frequency-mask width is scaled with the
 number of bins (4 of 33 bins -> 1 of 5), so it hides the same share of the
 spectrum.
 

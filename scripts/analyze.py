@@ -297,7 +297,7 @@ def load_runs(runs_dir: Path, gt: dict, blank: int, labels_to_str, ignore: dict,
             if (d / "checkpoints").is_dir() or (d / "results.json").exists() or (d / "config.json").exists():
                 why = f"no {' / '.join(missing)}"
                 if missing == ["test_predictions.npz"]:
-                    why += " (retest it: notebook cell 'runs without test predictions')"
+                    why += " (see the retest command in README.md)"
                 skipped.append((d.name, why))
             else:
                 skipped.append((d.name, "not a run folder"))

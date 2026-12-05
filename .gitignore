@@ -11,3 +11,7 @@ logs/
 third_party/
 emg2qwerty_report/
 docs/
+/PLAN.md
+/report/analysis.md
+/report/paper/CLAIMS.md
+/report/tables/*.md

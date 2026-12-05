@@ -2,9 +2,7 @@
 
 Run from the repo root:  python report/paper/make_figures.py
 
-Every number comes from PLAN.md or report/tables/ (the frozen analysis); the
-source of each block is named next to it. Nothing here is computed from the
-data or the models.
+The figures use the saved experiment results and analysis tables in report/.
 """
 
 import csv
@@ -35,17 +33,25 @@ plt.rcParams.update({
 
 
 # --------------------------------------------------------------------------
-# Figure 1: architecture comparison, val and test CER per seed.
-# Source: PLAN.md "Stage 1 results, all seeds" (val per seed in its first
-# paragraph, test windowed per seed in the table; latest retest values).
+# Figure 1: architecture comparison, validation and test CER per seed.
 # --------------------------------------------------------------------------
-STAGE1 = {  # model: (val per seed s0, s1, s2), (test windowed per seed)
-    "BiLSTM": ((17.59, 18.19, 17.61), (20.51, 20.25, 18.76)),
-    "CNN+BiLSTM": ((18.56, 17.21, 18.25), (20.40, 19.88, 20.75)),
-    "BiGRU": ((18.61, 19.03, 19.12), (19.65, 19.65, 20.62)),
-    "TDS": ((18.92, 19.41, 18.83), (20.55, 21.79, 21.09)),
-    "UniLSTM": ((20.98, 21.29, 21.49), (23.02, 22.82, 22.11)),
-    "Transformer": ((23.81, 24.70, 24.57), (25.65, 25.33, 25.78)),
+with (ROOT / "report" / "experiments.csv").open(newline="") as handle:
+    EXPERIMENTS = {row["run"]: row for row in csv.DictReader(handle)}
+
+
+def cer_series(run_names):
+    return tuple(
+        tuple(float(EXPERIMENTS[name][metric]) for name in run_names)
+        for metric in ("val_cer_pct", "test_windowed_cer_pct")
+    )
+
+
+STAGE1 = {
+    label: cer_series([f"{encoder}-e80-s{seed}" for seed in range(3)])
+    for label, encoder in (
+        ("BiLSTM", "bilstm"), ("CNN+BiLSTM", "cnn-rnn"), ("BiGRU", "bigru"),
+        ("TDS", "tds"), ("UniLSTM", "unilstm"), ("Transformer", "xfmr"),
+    )
 }
 
 
@@ -71,13 +77,12 @@ def fig_architectures():
 
 
 # --------------------------------------------------------------------------
-# Figure 2: sampling rate. Source: PLAN.md "Stage 2e" results table (seed 0)
-# and, for the 2 kHz three-seed mean +- sd, the Stage 1 table.
+# Figure 2: sampling rate (seed 0), with the three-seed 2 kHz results for reference.
 # --------------------------------------------------------------------------
 RATES = [250, 500, 1000, 2000]
-SR = {  # model: val per rate, test windowed per rate (seed 0)
-    "TDS": ((22.88, 18.90, 18.17, 18.92), (24.21, 21.87, 20.40, 20.55)),
-    "BiLSTM": ((21.75, 17.90, 16.95, 17.59), (22.04, 19.04, 18.02, 20.51)),
+SR = {
+    label: cer_series([f"{encoder}-sr{rate}-e80-s0" for rate in RATES[:-1]] + [f"{encoder}-e80-s0"])
+    for label, encoder in (("TDS", "tds"), ("BiLSTM", "bilstm"))
 }
 
 
@@ -109,9 +114,9 @@ def fig_sampling_rate(ax_val, ax_test):
 
 # --------------------------------------------------------------------------
 # Figure 3: full-session minus windowed test CER per checkpoint.
-# Source: report/tables/gap.csv (runs with predictions) and, for the three
-# seed-0 runs whose checkpoints were lost, PLAN.md "Stage 1 seed-0 results"
-# (bigru +2.11, cnn-rnn -0.80, unilstm -0.59).
+# Sources: report/tables/runs.csv and the three original seed-0 records in
+# report/experiments.csv. The analysis table retains the recorded deltas, which
+# can differ by 0.01 from subtracting the rounded CER values.
 # --------------------------------------------------------------------------
 GAPS = {
     "TDS": [0.00, 0.00, 0.00],

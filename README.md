@@ -8,7 +8,11 @@ is held fixed. All models share the course baseline's front end
 (log-spectrogram, per-channel normalisation, rotation-invariant MLP), CTC
 loss, optimiser, schedule, augmentation and decoding. Only the temporal
 encoder changes: TDS ConvNet (baseline), BiLSTM, BiGRU, unidirectional LSTM,
-CNN+BiLSTM hybrid, Transformer. `PLAN.md` has the experiment table.
+CNN+BiLSTM hybrid, and Transformer. The sampling-rate experiment compares TDS
+and BiLSTM at 2000, 1000, 500, and 250 Hz. The decoding experiments compare
+windowed, full-session, and extra-future-context inference.
+
+[Report PDF](report/paper/main.pdf) · [Experiment results](report/experiments.csv) · [Colab notebook](notebooks/colab_run.ipynb)
 
 ## Layout
 
@@ -21,7 +25,8 @@ scripts/analyze.py         error analysis of finished runs (tables and figures i
 scripts/profile_step.py    time data loading vs GPU compute vs decoding per training step
 tests/check_encoders.py    parameter counts, emission timing, causality, windowed decoding
 notebooks/colab_run.ipynb  Colab runner (setup, resumable runs, run queue)
-PLAN.md                    experiment plan and compute budget
+report/experiments.csv     configurations and recorded CER for all 26 runs
+report/tables/             frozen error analyses for runs with saved predictions
 third_party/emg2qwerty/    course repo, not tracked here (see Setup)
 data/89335547/             18 session files, not tracked here (see Setup)
 ```
@@ -32,8 +37,7 @@ data/89335547/             18 session files, not tracked here (see Setup)
 git clone https://github.com/alexander-lio/emg2qwerty-temporal.git
 cd emg2qwerty-temporal
 
-# Course repo at the commit this project was developed against. It is used
-# as a library and is never edited.
+# Use the pinned course baseline and its subject split.
 git clone https://github.com/Calvin-Pang/emg2qwerty.git third_party/emg2qwerty
 git -C third_party/emg2qwerty checkout 376923bcb4892d8cddae0ca7cd3d472ae11d93aa
 
@@ -53,6 +57,10 @@ Data: download subject #89335547 from the course Box link (in the handout)
 and put the 18 `.hdf5` files in `data/89335547/`. The train/val/test split
 (16/1/1 sessions) is read from
 `third_party/emg2qwerty/config/user/single_user.yaml`.
+
+Use the [Colab notebook](notebooks/colab_run.ipynb) for GPU training. It needs
+a `GH_TOKEN` Colab secret with read access to this private repository and a
+Drive folder containing the data. Code reviewers also need repository access.
 
 ## Running
 
@@ -78,16 +86,21 @@ python scripts/train.py --encoder bilstm --seed 0 --max_epochs 80 --sample_rate_
 # skips runs marked NO_PREDICTIONS.txt.
 python scripts/train.py --encoder bilstm --retest --output_dir logs/bilstm-e80-s0
 
-# Only write val_predictions.npz (val session, windowed and symmetric); results.json untouched
+# Write windowed and symmetric validation predictions only.
 python scripts/train.py --encoder bilstm --retest --val_predictions_only --output_dir logs/bilstm-e80-s0
 
-# Error analysis over all runs in a folder
-python scripts/analyze.py --runs_dir logs --data_root data/89335547 --out report
+# Write new analyses in a separate directory from the report's frozen inputs.
+python scripts/analyze.py --runs_dir logs --data_root data/89335547 --out logs/analysis \
+    --pairs bilstm-e80:tds-e80 bilstm-e80:unilstm-e80 \
+            bilstm-sr1000-e80:bilstm-e80 bilstm-sr250-e80:bilstm-e80 tds-sr250-e80:tds-e80
 ```
 
 `--encoder` is one of `tds`, `bilstm`, `bigru`, `unilstm`, `cnn_rnn`,
-`transformer`. The reported runs used `notebooks/colab_run.ipynb` on Google
-Colab, which calls the same script.
+`transformer`. The full Colab queue reads [the experiment list](report/experiments.csv)
+and calls the same script. The 18 architecture runs use seeds 0–2, 80 epochs,
+and peak learning rate 1e-3. The remaining runs are the 40-epoch TDS reference,
+the Transformer learning-rate check, and the six reduced-rate runs. Model and
+hyperparameter selection used validation CER. Test CER is the final evaluation.
 
 Each run directory holds:
 
@@ -103,8 +116,10 @@ Each run directory holds:
 - `val_predictions.npz`: the same for the validation session, windowed and
   symmetric (input to the boundary-rule check in `scripts/analyze.py`)
 
-`report/` holds the output of `scripts/analyze.py` on the reported runs
-(tables, figures, `analysis.md`).
+The paper's frozen analysis tables and figures are in `report/`. The experiment
+list includes three original seed-0 results whose best checkpoints were lost.
+Their CERs are included in the architecture comparison. Error analyses use the
+runs with saved predictions.
 
 A retest of the same checkpoint is not bitwise reproducible on GPU (cuDNN RNN
 kernels): CERs can move by a few hundredths. The reported values are those in
@@ -114,6 +129,12 @@ A run resumes from `last.ckpt` if its directory already exists, but only if
 `config.json` matches the requested configuration. A changed configuration
 needs a new output directory. A directory with `results.json` is finished
 and is skipped.
+
+## Build the paper
+
+From the repo root, run `python report/paper/make_figures.py` to regenerate the
+figures from the checked-in CSV files. Then run `tectonic main.tex` in
+`report/paper/`. The prebuilt [PDF](report/paper/main.pdf) is included.
 
 ## Two conventions that differ from the course baseline
 

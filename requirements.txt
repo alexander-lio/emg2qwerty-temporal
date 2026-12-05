@@ -1,7 +1,5 @@
-# Same versions as the course repo (third_party/emg2qwerty/requirements.txt),
-# minus what training does not need. torch, torchaudio and numpy are not
-# pinned: use the ones that come with Colab, or `pip install torch torchaudio`
-# locally.
+# Training dependencies use the course repo's pins. Use Colab's PyTorch and
+# torchaudio, or install a matching pair locally before installing this file.
 pytorch-lightning==1.8.6
 lightning-bolts==0.7.0
 torchmetrics==0.11.4
@@ -12,6 +10,7 @@ unidecode
 h5py
 pyyaml
 scipy
+matplotlib
 # kenlm is not listed: emg2qwerty/decoder.py imports it, but only the LM
 # beam-search decoder uses it and this project decodes greedily. Either
 #   pip install https://github.com/kpu/kenlm/archive/master.zip

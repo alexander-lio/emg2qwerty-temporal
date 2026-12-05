@@ -103,7 +103,7 @@ from src.lightning_module import EMGModule
 from src.transforms import SAMPLE_RATES_HZ, Downsample, front_end
 
 
-# --- Encoder configs (PLAN.md lists these with exact parameter counts) ---
+# --- Encoder configurations ---
 
 ENCODER_CONFIGS = {
     "tds": {
