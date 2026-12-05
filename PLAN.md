@@ -172,8 +172,8 @@ Details:
 
 - For ch-8/4/2 the same electrode indices are kept on BOTH bands. left-only
   and right-only zero one whole band.
-- Mask order: the mask is applied AFTER RandomBandRotation (to confirm with
-  Alexander; an earlier note said "before"). Reason: the channel index is the
+- Mask order: the mask is applied AFTER RandomBandRotation (an earlier note
+  said "before"; not settled, since the ablation was not run). Reason: the channel index is the
   hardware electrode. Band rotation rolls the signals across indices to
   mimic the band sitting one electrode further round the wrist; a missing
   electrode is missing at the same index however the band sits, and at test
@@ -247,7 +247,7 @@ Confounds to state in the report (a lower-rate run differs in more than bandwidt
 
 Runs: TDS and BiLSTM at 1000 / 500 / 250 Hz, seed 0 (same seed as their 2000 Hz point). Order in the notebook: 250, 1000, 500, so the ends of the curve exist first. About 2.4 h per run on T4 (same frame rate and model, so no speed-up is expected; the decimation adds about 1 ms of CPU per window): about 14 T4 hours for all six.
 
-Smoke tests (CPU, 2 epochs): see HANDOFF.md.
+Smoke tests (CPU, 2 epochs): all six encoders ran from the repo root on 2 training sessions (2 epochs, 1 warm-up epoch, full val and test). Train loss fell from about 100-130 in the warm-up epoch to about 3.4-5.8 in the second; val/test CER was 100% (all blanks), as expected after one real epoch. This only shows that the pipeline runs.
 
 ### Error analysis (no training, free) -- `scripts/analyze.py`, 2026-11-20
 

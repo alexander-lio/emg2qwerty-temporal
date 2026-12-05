@@ -9,4 +9,5 @@ logs/
 /runs.csv
 .DS_Store
 third_party/
-/emg2qwerty_report/
+emg2qwerty_report/
+docs/

@@ -149,7 +149,7 @@ Rounded half up to 0.1 in the paper. The TDS windowed value (21.2, seeds 0-1) di
 | D10 | sEMG is conventionally recorded with a 20-500 Hz bandwidth; the decoders use 125-250 Hz but nothing measurable above 250 Hz | De Luca 1997, J. Appl. Biomech. 13(2):135-163, Recommendations: "bandwidth of 20 - 500 Hz with a roll-off at least 12 dB/octave"; R3-R5, A9-A10. The suggested wording "most sEMG power is roughly 20-250 Hz" was not found in De Luca 1997, so the paper does not attribute it |
 | D11 | Real-time comparison at fixed latency is a deployment constraint: the online handwriting decoder of Kaifosh et al. is causal | I1 |
 | D12 | Decoding choices moved CER as much as the choice among the better architectures | BiGRU symmetric + rule vs windowed -1.63 (R20); top four encoders within 1.30 test points (A6) |
-| D13 | Placeholder for one sentence on the related wrist-angle benchmark (to be written by Alexander; qualitative, no unpublished numbers) | |
+| D13 | The same pattern (architectures not separable, pipeline choices matter more) appeared in a related cross-subject wrist-angle regression benchmark | Author's own unpublished lab work; qualitative, no numbers. Text written by the author |
 | D9 | Limitations: best TDS epoch 78 of 80; channel ablation designed but not run; fragility test could not run | PLAN.md Stage 0 result, Stage 2c, "Results of the final analysis" |
 
 ## Predictions that turned out wrong (stated as such in the paper or PLAN.md)

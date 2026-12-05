@@ -436,9 +436,14 @@ would address the cause. Taken together, decoding choices moved CER as much as t
 better architectures did.
 % src: report/tables/boundary_rule.csv + groups.csv (BiGRU -1.6 symmetric+rule vs windowed);
 %      PLAN.md Stage 1 table (top four encoders within 1.3 test points)
-% PLACEHOLDER: one sentence on the related wrist-angle regression benchmark, to be written by Alexander
-% (qualitative only, no unpublished numbers). Do not fill in automatically.
-\textcolor{red}{\textbf{[PLACEHOLDER: one sentence on the related wrist-angle benchmark, to be written by the author.]}}
+This matches what I found while building a cross-subject wrist-angle regression benchmark from forearm
+sEMG (unpublished lab work that uses data from the same family of Meta wristbands and a port of the
+emg2pose TDS model): there too, no architecture separated clearly from simpler baselines once seed and
+subject variation were taken into account, while pipeline choices such as per-session calibration of
+the angle labels changed results more than the choice of model. The present single-subject setting
+removes subject shift, yet the conclusion is the same: the processing around the network matters as
+much as the network.
+% src: author's own unpublished work (qualitative, no numbers)
 
 \paragraph{Limitations.}
 One subject and one test session; three seeds per architecture, two in the error analyses of BiGRU,
@@ -451,12 +456,13 @@ decoding without a language model, and the channel ablation we designed was not 
 
 % ==========================================================================
 \section*{Contribution Statement}
-% PLACEHOLDER: to be written by Alexander. Do not fill in automatically.
-\textcolor{red}{\textbf{[PLACEHOLDER: Contribution Statement, to be written by the author.]}}
+This is a single-author project. Alexander Lio is the sole contributor.
 
 \section*{AI Usage Statement}
-% PLACEHOLDER: to be written by Alexander. Do not fill in automatically.
-\textcolor{red}{\textbf{[PLACEHOLDER: AI Usage Statement, to be written by the author.]}}
+I used Anthropic Claude Code (Opus 5.5) as a coding assistant to implement the encoders and the scripts
+to my specifications, adapt them to Colab, and draft the figures from my result tables, and Claude
+Cowork for planning and reviewing results. I made the final decisions on what to run and what to claim,
+ran and debugged all training and evaluation, and checked every reported number against the logs.
 
 % ==========================================================================
 \begin{thebibliography}{99}
