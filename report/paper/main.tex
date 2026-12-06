@@ -72,22 +72,13 @@ as much as the choice among the better encoders.
 % ==========================================================================
 \section{Introduction}
 
-I wanted to find out whether the input available to each prediction matters more
-than the choice of temporal encoder. In SensorSim, a lab project benchmarking
-cross-subject wrist-angle decoders from forearm EMG, I shortened the
-time-depth-separable (TDS) convolutions of vemg2pose, a baseline in Meta's emg2pose
-benchmark \citep{salter2024emg2pose}, to fit shorter windows. I was unsure how much
-accuracy that cut in past context might cost. In those experiments, model rankings
-flipped across random seeds and almost no pair separated reliably. Here I use
-three seeds and a paired bootstrap, and I keep the course preprocessing and
-augmentation fixed for the architecture comparison. Calibrating each session's
-resting angle changed scores more than switching encoders. I came to suspect
-that how the test session is processed could matter as much as the encoder, so I
-treat decoding as part of the question. I test that idea on keystrokes from a
-single subject, without variation between users in the comparison.
-% src: author's SensorSim wrist-angle experiments and emg2pose port
+Wrist surface electromyography (sEMG) records forearm muscle activity and could
+support text entry without a physical keyboard. The emg2qwerty benchmark pairs
+wristband recordings with keystroke labels and uses CTC to train a character
+decoder \citep{sivakumar2024emg2qwerty,graves2006ctc}. I study how much signal each
+prediction needs and what happens when I decode a long recording in windows.
 
-The emg2qwerty TDS baseline uses a fixed 1\,s history
+The emg2qwerty time-depth-separable (TDS) baseline uses a fixed 1\,s history
 \citep{hannun2019tds,sivakumar2024emg2qwerty}. I included a unidirectional LSTM
 to ask whether a longer history within the input window helps, and a BiLSTM to
 test the value of looking ahead. Each model trains on 5\,s windows, so I also
@@ -96,14 +87,22 @@ each boundary. Adding future frames to the same checkpoints lets me test that
 effect directly. On a real-time keyboard, waiting for those frames costs latency.
 The streaming handwriting decoder of \citet{kaifosh2025generic} limits attention
 to a local window of past input, and emg2pose uses causal convolutions
-\citep{salter2024emg2pose}.
+\citep{salter2024emg2pose}.\newline
+I also vary sampling rate (handout direction (e)) to
+ask how much signal bandwidth the decoder needs and how much data a wearable
+has to transmit.
 % src: tests/check_encoders.py; scripts/train.py; Kaifosh et al. 2025 and Salter et al. 2024
 
-I chose sampling rate (handout direction (e)) because it changes what reaches
-the encoder and what the wearable has to transmit. Downsampling removes high
-frequencies while preserving the duration and timing of the feature windows. I
-used that comparison to ask whether the course pipeline needs the full signal
-bandwidth to distinguish keys.
+In SensorSim, a lab project on cross-subject wrist-angle regression from forearm
+EMG, I shortened the TDS convolutions of vemg2pose, a baseline in Meta's emg2pose
+benchmark, to fit shorter windows, unsure how much accuracy the lost context
+would cost. Here I test how changing the available context affects keystroke
+decoding. SensorSim's model rankings changed between the main and sensitivity
+analyses, so I use repeated runs to check whether small gaps hold. Calibrating each session's
+resting angle moved scores more than switching encoders, which made me ask how
+much the way I decode a session matters. I test that on one subject's keystrokes,
+without variation between users.
+% src: author's SensorSim wrist-angle experiments and vemg2pose port
 
 \begin{itemize}
   \item TDS beats the unidirectional LSTM on every seed with just 1\,s of past
@@ -128,6 +127,8 @@ bandwidth to distinguish keys.
 \section{Methods}
 
 \paragraph{Data and shared pipeline.}
+For the architecture comparison, I keep the course preprocessing and augmentation
+fixed.
 I use the course split of subject \#89335547, which has 16 training sessions (about
 4\,h), one validation session and one test session. % src: course repo config/user/single_user.yaml and training session lengths
 The test session has 4627 target characters in 153 prompts. % src: course test session target, 4627 characters across 153 prompts
@@ -176,20 +177,24 @@ for effects that agree across both splits.
 % src: report/tables/runs.csv (validation decoding results)
 
 \paragraph{Sampling rate.}
-For direction (e), I decimate the 2\,kHz EMG to 1000, 500 and 250\,Hz with a zero-phase
-anti-aliasing FIR filter \citep{virtanen2020scipy} and scale the FFT size and hop with the rate,
-keeping 125 frames/s and 622 frames per window. The spectrogram has 17, 9 and 5 bins
+For direction (e), I filter out high frequencies with a zero-phase anti-aliasing
+FIR filter \citep{virtanen2020scipy} before decimating the 2\,kHz EMG to 1000, 500
+and 250\,Hz. I keep the window duration fixed and scale the FFT size and hop to
+preserve 125 frames/s and 622 frames per window. The spectrogram has 17, 9 and 5 bins
 at the reduced rates, down from 33. I used seed 0 at each rate for TDS, the course
 baseline, and BiLSTM, the encoder with the lowest mean validation CER. The MLP input
 shrinks with the number of bins, and SpecAugment's frequency masks become coarser.
 % src: src/transforms.py; scripts/train.py (front end); report/experiments.csv
 
 \paragraph{Statistics.}
-The reported values are mean $\pm$ sd over three seeds. I estimate intervals for differences
-between groups with a paired bootstrap over the 153 test prompts
-\citep{bisani2004bootstrap,efron1993bootstrap} (10,000 resamples), first averaging the
-seeds and then resampling them as well. When comparing two decodings of the same
-checkpoints, I resample prompts and seeds jointly. CER is the sum of substitutions,
+Small differences between encoders can shift across training runs, so I
+report mean $\pm$ sd over three seeds. I compare encoders on the same resampled
+test prompts to account for differences in prompt difficulty. The paired
+bootstrap uses 10,000 resamples over 153 prompts
+\citep{bisani2004bootstrap,efron1993bootstrap}. I report intervals with seed
+results averaged and with seeds resampled as well, to include training variation.
+When comparing two decodings of the same checkpoints, I resample prompts and
+seeds jointly. CER is the sum of substitutions,
 deletions and insertions divided by the number of target characters. Under the ASR
 convention, a missed target character counts as a deletion. The course metric reverses
 the labels for deletions and insertions and yields the same CER.
